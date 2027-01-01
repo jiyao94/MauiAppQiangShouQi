@@ -8,6 +8,8 @@ using CardType = MauiAppQiangShouQi.Game.CardType;
 
 namespace MauiAppQiangShouQi;
 
+public enum RemoteKey { None, Up, Down, Left, Right, Select, Back }
+
 public partial class MainPage : ContentPage
 {
     private const int BoardColumns = GameEngine.BoardColumns;
@@ -61,10 +63,19 @@ public partial class MainPage : ContentPage
     private Button[] playerToggleButtons = null!;
     private StatusTextProxy StatusLabel { get; set; } = null!;
     private int gameSession;
+    public static MainPage? Current { get; private set; }
+    public static bool IsTvDevice { get; set; }
+    private Dictionary<Button, EventHandler> remoteHandlers = null!;
+    private Button[] remotePanelOrder = null!;
+    private Button[] remoteSettingsOrder = null!;
+    private Button[] remoteCardOrder = null!;
+    private Button[] remoteConfirmOrder = null!;
+    private Button? remoteFocusedButton;
 
     public MainPage()
     {
         InitializeComponent();
+        Current = this;
         StatusLabel = new StatusTextProxy(StatusLabelView, players);
         BuildBoard();
         tokenBlinkTimer = Dispatcher.CreateTimer();
@@ -81,6 +92,7 @@ public partial class MainPage : ContentPage
             游戏目标
             • 2~4 位玩家轮流掷骰子，每人初始金币可在“游戏设置”中调整（默认 8000）。
             • 金币小于 0 时破产出局，最后剩下的玩家获胜；金币恰好为 0 不会出局，仍可进行不花钱的操作。
+            • 电视遥控器：方向键移动焦点，确认键选择，返回键关闭弹窗或退出卡片菜单。
 
             行棋与起点
             • 点击“掷骰子”后点数滚动，点击“停！”锁定点数，棋子逐格前进。
@@ -105,12 +117,168 @@ public partial class MainPage : ContentPage
             • 拆房卡：拆除所在格的一栋房屋，或将酒店降级为 4 栋房屋。
             • 抢钱卡：抢走金币最多的对手一半金币；自己金币最多（或并列最多）时不能使用。
             """;
+        InitializeRemoteNavigation();
         StatusLabel.Text = GetPreGameStatusText();
         RefreshGame();
+        if (IsTvDevice)
+            SetRemoteFocus(StartGameButton);
     }
 
     private string GetPreGameStatusText() =>
         $"已选 {selectedPlayers.Count(selected => selected)} 位玩家，每人 {startingCash} 金币。可打开“游戏设置”调整，点击“开始游戏”开局。";
+
+    private void InitializeRemoteNavigation()
+    {
+        remoteHandlers = new Dictionary<Button, EventHandler>
+        {
+            [StartGameButton] = OnStartGameClicked,
+            [SettingsButton] = OnSettingsClicked,
+            [InstructionsButton] = OnInstructionsClicked,
+            [RollButton] = OnRollClicked,
+            [StopRollButton] = OnStopRollClicked,
+            [UseCardsButton] = OnUseCardsClicked,
+            [BuyButton] = OnBuyClicked,
+            [BuildButton] = OnBuildClicked,
+            [EndTurnButton] = OnEndTurnClicked,
+            [SpyCardButton] = OnSpyCardClicked,
+            [PropertyCardButton] = OnPropertyCardClicked,
+            [BuildCardButton] = OnBuildCardClicked,
+            [DemolishCardButton] = OnDemolishCardClicked,
+            [RobCardButton] = OnRobCardClicked,
+            [BackFromCardsButton] = OnBackFromCardsClicked,
+            [RestartButton] = OnRestartClicked,
+            [Player1ToggleButton] = OnPlayerToggleClicked,
+            [Player2ToggleButton] = OnPlayerToggleClicked,
+            [Player3ToggleButton] = OnPlayerToggleClicked,
+            [Player4ToggleButton] = OnPlayerToggleClicked,
+            [CashMinusButton] = OnCashMinusClicked,
+            [CashPlusButton] = OnCashPlusClicked,
+            [SaveSettingsButton] = OnSaveSettingsClicked,
+            [CloseInstructionsButton] = OnCloseInstructionsClicked,
+            [CancelRestartButton] = OnCancelRestartClicked,
+            [ConfirmRestartButton] = OnConfirmRestartClicked,
+        };
+        remotePanelOrder = new[]
+        {
+            StartGameButton, SettingsButton, InstructionsButton,
+            RollButton, StopRollButton, UseCardsButton, BuyButton, BuildButton, EndTurnButton,
+            SpyCardButton, PropertyCardButton, BuildCardButton, DemolishCardButton, RobCardButton, BackFromCardsButton,
+            RestartButton
+        };
+        remoteSettingsOrder = new[] { Player1ToggleButton, Player2ToggleButton, Player3ToggleButton, Player4ToggleButton, CashMinusButton, CashPlusButton, SaveSettingsButton };
+        remoteCardOrder = new[] { SpyCardButton, PropertyCardButton, BuildCardButton, DemolishCardButton, RobCardButton, BackFromCardsButton };
+        remoteConfirmOrder = new[] { CancelRestartButton, ConfirmRestartButton };
+    }
+
+    public bool HandleRemoteKey(RemoteKey key)
+    {
+        if (key == RemoteKey.Back)
+        {
+            if (isModalOpen)
+            {
+                CloseModal();
+                SetRemoteFocus(choosingPlayerCount ? StartGameButton : (RestartButton.IsVisible ? RestartButton : null));
+                return true;
+            }
+            if (choosingCard)
+            {
+                OnBackFromCardsClicked(null, EventArgs.Empty);
+                return true;
+            }
+            return false;
+        }
+
+        if (InstructionsPanel.IsVisible && (key == RemoteKey.Up || key == RemoteKey.Down))
+        {
+            _ = ScrollInstructionsAsync(key == RemoteKey.Down ? 90 : -90);
+            return true;
+        }
+
+        var buttons = GetRemoteButtons();
+        if (buttons.Count == 0)
+            return true;
+
+        if (key == RemoteKey.Select)
+        {
+            var target = remoteFocusedButton != null && buttons.Contains(remoteFocusedButton) ? remoteFocusedButton : buttons[0];
+            SetRemoteFocus(target);
+            if (remoteHandlers.TryGetValue(target, out var handler))
+                handler(target, EventArgs.Empty);
+            return true;
+        }
+
+        var currentIndex = remoteFocusedButton != null ? buttons.IndexOf(remoteFocusedButton) : -1;
+        int nextIndex;
+        if (currentIndex < 0)
+            nextIndex = key == RemoteKey.Up || key == RemoteKey.Left ? buttons.Count - 1 : 0;
+        else if (key == RemoteKey.Up || key == RemoteKey.Left)
+            nextIndex = (currentIndex - 1 + buttons.Count) % buttons.Count;
+        else
+            nextIndex = (currentIndex + 1) % buttons.Count;
+        SetRemoteFocus(buttons[nextIndex]);
+        return true;
+    }
+
+    private List<Button> GetRemoteButtons()
+    {
+        if (isModalOpen)
+        {
+            if (RestartConfirmPanel.IsVisible)
+                return FilterVisibleButtons(remoteConfirmOrder);
+            if (InstructionsPanel.IsVisible)
+                return FilterVisibleButtons(new[] { CloseInstructionsButton });
+            if (SettingsPanel.IsVisible)
+                return FilterVisibleButtons(remoteSettingsOrder);
+            return new List<Button>();
+        }
+        if (choosingCard)
+            return FilterVisibleButtons(remoteCardOrder);
+        return FilterVisibleButtons(remotePanelOrder);
+    }
+
+    private static List<Button> FilterVisibleButtons(IEnumerable<Button> buttons) =>
+        buttons.Where(button => button.IsVisible && button.IsEnabled).ToList();
+
+    private void SetRemoteFocus(Button? button)
+    {
+        if (button != null && (!button.IsVisible || !button.IsEnabled))
+            button = null;
+        if (remoteFocusedButton == button)
+            return;
+        if (remoteFocusedButton != null)
+        {
+            remoteFocusedButton.Scale = 1;
+            remoteFocusedButton.ClearValue(VisualElement.ShadowProperty);
+        }
+        remoteFocusedButton = button;
+        if (button == null)
+            return;
+        button.Scale = 1.05;
+        button.Shadow = new Shadow { Brush = new SolidColorBrush(Color.FromArgb("#FFD84D")), Opacity = 1, Radius = 14, Offset = new Point(0, 0) };
+        if (SettingsPanel.IsVisible && remoteSettingsOrder.Contains(button))
+            _ = SettingsScrollView.ScrollToAsync(button, ScrollToPosition.MakeVisible, false);
+        else if (remotePanelOrder.Contains(button))
+            _ = RightScrollView.ScrollToAsync(button, ScrollToPosition.MakeVisible, false);
+    }
+
+    private async Task ScrollInstructionsAsync(double delta)
+    {
+        var max = Math.Max(0, InstructionsScrollView.ContentSize.Height - InstructionsScrollView.Height);
+        var target = Math.Clamp(InstructionsScrollView.ScrollY + delta, 0, max);
+        await InstructionsScrollView.ScrollToAsync(0, target, false);
+    }
+
+    private void OnCashMinusClicked(object? sender, EventArgs e) => AdjustStartingCash(-1000);
+
+    private void OnCashPlusClicked(object? sender, EventArgs e) => AdjustStartingCash(1000);
+
+    private void AdjustStartingCash(int delta)
+    {
+        var current = int.TryParse(StartingCashEntry.Text?.Trim(), out var value) ? value : startingCash;
+        var next = Math.Clamp(current + delta, 1, GameEngine.MaxStartingCash);
+        StartingCashEntry.Text = next.ToString();
+        SettingsHintLabel.Text = string.Empty;
+    }
 
     private void RefreshSettingsUi()
     {
@@ -136,9 +304,14 @@ public partial class MainPage : ContentPage
         SettingsPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
+        SetRemoteFocus(CloseInstructionsButton);
     }
 
-    private void OnCloseInstructionsClicked(object? sender, EventArgs e) => CloseModal();
+    private void OnCloseInstructionsClicked(object? sender, EventArgs e)
+    {
+        CloseModal();
+        SetRemoteFocus(InstructionsButton.IsVisible ? InstructionsButton : null);
+    }
 
     private void OnSettingsClicked(object? sender, EventArgs e)
     {
@@ -152,6 +325,7 @@ public partial class MainPage : ContentPage
         InstructionsPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
+        SetRemoteFocus(Player1ToggleButton);
     }
 
     private void CloseModal()
@@ -162,6 +336,7 @@ public partial class MainPage : ContentPage
         SettingsPanel.IsVisible = false;
         RestartConfirmPanel.IsVisible = false;
         RightPanel.IsEnabled = true;
+        SetRemoteFocus(null);
     }
 
     private void OnPlayerToggleClicked(object? sender, EventArgs e)
@@ -191,6 +366,7 @@ public partial class MainPage : ContentPage
         CloseModal();
         StatusLabel.Text = GetPreGameStatusText();
         RefreshGame();
+        SetRemoteFocus(StartGameButton.IsVisible ? StartGameButton : null);
     }
 
     private void OnStartGameClicked(object? sender, EventArgs e)
@@ -206,6 +382,7 @@ public partial class MainPage : ContentPage
         awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = false; rolledThisTurn = false; gameOver = false; isTurnBusy = false; isRollingDice = false;
         StatusLabel.Text = $"新的一局开始，{players[currentPlayer].Name} 先行动。";
         RefreshGame();
+        SetRemoteFocus(RollButton.IsVisible ? RollButton : null);
     }
 
     private void ApplyTokenBlink()
@@ -454,6 +631,7 @@ public partial class MainPage : ContentPage
         StopRollButton.IsEnabled = true;
         StopRollButton.Text = "停！";
         RefreshGame();
+        SetRemoteFocus(StopRollButton.IsVisible ? StopRollButton : null);
 
         while (isRollingDice)
         {
@@ -515,6 +693,7 @@ public partial class MainPage : ContentPage
         awaitingConstruction = !player.IsEliminated && !player.IsSpy && landedSpace.Owner == currentPlayer && GameEngine.CanConstructOn(landedSpace) && player.Cash >= 500;
         isTurnBusy = false;
         RefreshGame();
+        SetRemoteFocus(BuyButton.IsVisible ? BuyButton : (BuildButton.IsVisible ? BuildButton : (EndTurnButton.IsVisible ? EndTurnButton : null)));
     }
 
     private void OnStopRollClicked(object? sender, EventArgs e)
@@ -589,6 +768,7 @@ public partial class MainPage : ContentPage
         StatusLabel.Text = $"{player.Name} 以 {space.Price} 金币买下了 {space.Name}。";
         awaitingDecision = false;
         RefreshGame();
+        SetRemoteFocus(EndTurnButton.IsVisible ? EndTurnButton : null);
     }
 
     private void OnBuildClicked(object? sender, EventArgs e)
@@ -604,18 +784,21 @@ public partial class MainPage : ContentPage
             : $"{player.Name} 花费 500 金币，在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
         awaitingConstruction = false;
         RefreshGame();
+        SetRemoteFocus(EndTurnButton.IsVisible ? EndTurnButton : null);
     }
 
     private void OnUseCardsClicked(object? sender, EventArgs e)
     {
         choosingCard = true;
         RefreshGame();
+        SetRemoteFocus(GetRemoteButtons().FirstOrDefault());
     }
 
     private void OnBackFromCardsClicked(object? sender, EventArgs e)
     {
         choosingCard = false;
         RefreshGame();
+        SetRemoteFocus(UseCardsButton.IsVisible ? UseCardsButton : (RollButton.IsVisible ? RollButton : null));
     }
 
     private void OnSpyCardClicked(object? sender, EventArgs e)
@@ -678,6 +861,7 @@ public partial class MainPage : ContentPage
         choosingCard = false;
         StatusLabel.Text = message.TrimEnd();
         RefreshGame();
+        SetRemoteFocus(RollButton.IsVisible ? RollButton : (EndTurnButton.IsVisible ? EndTurnButton : null));
     }
 
     private void OnEndTurnClicked(object? sender, EventArgs e)
@@ -697,6 +881,7 @@ public partial class MainPage : ContentPage
         var skippedMessage = skippedPlayers.Count > 0 ? $"{string.Join("、", skippedPlayers)} 在坐牢，本回合停留。" : string.Empty;
         StatusLabel.Text = $"{skippedMessage}轮到 {players[currentPlayer].Name}。掷骰子开始你的回合。";
         RefreshGame();
+        SetRemoteFocus(RollButton.IsVisible ? RollButton : null);
     }
 
     private void OnRestartClicked(object? sender, EventArgs e)
@@ -711,12 +896,17 @@ public partial class MainPage : ContentPage
             SettingsPanel.IsVisible = false;
             ModalLayer.IsVisible = true;
             RightPanel.IsEnabled = false;
+            SetRemoteFocus(CancelRestartButton);
             return;
         }
         PerformRestart();
     }
 
-    private void OnCancelRestartClicked(object? sender, EventArgs e) => CloseModal();
+    private void OnCancelRestartClicked(object? sender, EventArgs e)
+    {
+        CloseModal();
+        SetRemoteFocus(RestartButton.IsVisible ? RestartButton : null);
+    }
 
     private void OnConfirmRestartClicked(object? sender, EventArgs e)
     {
@@ -737,6 +927,7 @@ public partial class MainPage : ContentPage
         currentPlayer = 0; awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = true; rolledThisTurn = false; gameOver = false;
         StatusLabel.Text = GetPreGameStatusText();
         RefreshGame();
+        SetRemoteFocus(StartGameButton.IsVisible ? StartGameButton : null);
     }
 
     private void RefreshGame()
@@ -819,6 +1010,8 @@ public partial class MainPage : ContentPage
             }
             spaceTokensLayouts[player.Position].Children.Add(token);
         }
+        if (remoteFocusedButton != null && (!remoteFocusedButton.IsVisible || !remoteFocusedButton.IsEnabled))
+            SetRemoteFocus(null);
     }
 
     private static View CreatePlayerToken(Player player) => new Border
