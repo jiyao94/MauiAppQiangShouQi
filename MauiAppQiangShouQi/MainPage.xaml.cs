@@ -1,47 +1,24 @@
 ﻿using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Dispatching;
+using MauiAppQiangShouQi.Game;
+using Player = MauiAppQiangShouQi.Game.PlayerState;
+using BoardSpace = MauiAppQiangShouQi.Game.BoardSpaceState;
+using SpaceType = MauiAppQiangShouQi.Game.SpaceType;
+using CardType = MauiAppQiangShouQi.Game.CardType;
 
 namespace MauiAppQiangShouQi;
 
 public partial class MainPage : ContentPage
 {
-    private const int BoardColumns = 9;
-    private const int BoardRows = 5;
+    private const int BoardColumns = GameEngine.BoardColumns;
+    private const int BoardRows = GameEngine.BoardRows;
     private readonly Random random = new();
-    private readonly List<Player> players = new()
-    {
-        new Player("玩家 1", "#ff0000", "🍎"),
-        new Player("玩家 2", "#fcf000", "⭐"),
-        new Player("玩家 3", "#00ff00", "🍀"),
-        new Player("玩家 4", "#0099ff", "💎")
-    };
-    private readonly List<BoardSpace> spaces = new()
-    {
-        new("起点", SpaceType.Start, 0),
-        new("间谍", SpaceType.Spy, 0),
-        new("柳岸街", SpaceType.Property, 600),
-        new("桂花巷", SpaceType.Property, 800),
-        new("澳门站", SpaceType.Property, 1000),
-        new("晨曦街", SpaceType.Property, 1100),
-        new("梧桐街", SpaceType.Property, 1200),
-        new("机会", SpaceType.Chance, 0),
-        new("城市税", SpaceType.Tax, 0),
-        new("海港大道", SpaceType.Property, 1300),
-        new("广州站", SpaceType.Property, 1500),
-        new("星光街", SpaceType.Property, 1600),
-        new("坐牢", SpaceType.Jail, 0),
-        new("机会", SpaceType.Chance, 0),
-        new("翡翠路", SpaceType.Property, 1800),
-        new("湖畔路", SpaceType.Property, 1900),
-        new("北京站", SpaceType.Property, 2000),
-        new("榕树大道", SpaceType.Property, 2200),
-        new("银杏路", SpaceType.Property, 2400),
-        new("机会", SpaceType.Chance, 0),
-        new("公园", SpaceType.Rest, 0),
-        new("锦绣路", SpaceType.Property, 2600),
-        new("上海站", SpaceType.Property, 2800),
-        new("云山路", SpaceType.Property, 3000)
-    };
+    private readonly GameEngine engine = new();
+    private List<Player> players => engine.Players;
+    private List<BoardSpace> spaces => engine.Spaces;
+    private readonly List<Label> spaceDetailsLabels = new();
+    private readonly List<HorizontalStackLayout> spaceTokensLayouts = new();
+    private readonly List<Border> spaceTiles = new();
     private readonly List<InnerSpace> innerSpaces = new()
     {
         new("星", 1, 1),
@@ -207,7 +184,7 @@ public partial class MainPage : ContentPage
 
     private void OnSaveSettingsClicked(object? sender, EventArgs e)
     {
-        if (!int.TryParse(StartingCashEntry.Text?.Trim(), out var cash) || cash <= 0 || cash > 1000000)
+        if (!int.TryParse(StartingCashEntry.Text?.Trim(), out var cash) || cash <= 0 || cash > GameEngine.MaxStartingCash)
         {
             SettingsHintLabel.Text = "请输入 1 ~ 1000000 之间的整数金币数。";
             return;
@@ -227,11 +204,7 @@ public partial class MainPage : ContentPage
             StatusLabel.Text = "至少需要选择 2 位玩家。";
             return;
         }
-        foreach (var player in players) { player.Position = 0; player.Cash = startingCash; player.TurnsToSkip = 0; player.IsSpy = false; player.IsEliminated = false; player.Cards.Clear(); }
-        foreach (var space in spaces) { space.Owner = -1; space.HouseCount = 0; space.HasHotel = false; }
-        for (var index = 0; index < players.Count; index++)
-            players[index].IsEliminated = !selectedPlayers[index];
-        currentPlayer = players.FindIndex(player => !player.IsEliminated);
+        currentPlayer = engine.StartGame(selectedPlayers, startingCash);
         awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = false; rolledThisTurn = false; gameOver = false; isTurnBusy = false; isRollingDice = false;
         StatusLabel.Text = $"新的一局开始，{players[currentPlayer].Name} 先行动。";
         RefreshGame();
@@ -447,9 +420,9 @@ public partial class MainPage : ContentPage
         var details = new Label { FontSize = 12, FontAutoScalingEnabled = false, TextColor = Color.FromArgb("#D9F0E7"), HorizontalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation };
         var tokens = new HorizontalStackLayout { HorizontalOptions = LayoutOptions.Center, Spacing = 2, HeightRequest = 16 };
         var tile = new Border { BackgroundColor = GetSpaceColor(space.Type), Stroke = Color.FromArgb("#BEE0D7"), StrokeThickness = 1, Content = new VerticalStackLayout { VerticalOptions = LayoutOptions.Center, Children = { title, details, tokens } } };
-        space.DetailsLabel = details;
-        space.TokensLayout = tokens;
-        space.Tile = tile;
+        spaceDetailsLabels.Add(details);
+        spaceTokensLayouts.Add(tokens);
+        spaceTiles.Add(tile);
         return tile;
     }
 
@@ -513,7 +486,11 @@ public partial class MainPage : ContentPage
         if (session != gameSession)
             return;
 
-        var chanceStation = ResolveLanding(player, $"掷出 {roll}，", passedStart, passedSpy);
+        var landingOutcome = engine.ResolveLanding(player, $"掷出 {roll}，", passedStart, passedSpy);
+        StatusLabel.Text = landingOutcome.Message;
+        if (landingOutcome.MoneyChanges.Count > 0)
+            ShowMoneyChanges(landingOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
+        var chanceStation = landingOutcome.StationToVisit;
         if (chanceStation != null)
         {
             RefreshGame();
@@ -528,14 +505,16 @@ public partial class MainPage : ContentPage
             if (session != gameSession)
                 return;
 
-            ResolveLanding(player, "", chancePassedStart, chancePassedSpy);
-            StatusLabel.Text = $"{chanceMessage}\n{StatusLabel.Text}";
+            var stationOutcome = engine.ResolveLanding(player, "", chancePassedStart, chancePassedSpy);
+            if (stationOutcome.MoneyChanges.Count > 0)
+                ShowMoneyChanges(stationOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
+            StatusLabel.Text = $"{chanceMessage}\n{stationOutcome.Message}";
         }
 
         ApplyEliminations();
         var landedSpace = spaces[player.Position];
         awaitingDecision = !player.IsEliminated && !player.IsSpy && landedSpace.Type == SpaceType.Property && landedSpace.Owner == -1;
-        awaitingConstruction = !player.IsEliminated && !player.IsSpy && landedSpace.Owner == currentPlayer && CanConstructOn(landedSpace) && player.Cash >= 500;
+        awaitingConstruction = !player.IsEliminated && !player.IsSpy && landedSpace.Owner == currentPlayer && GameEngine.CanConstructOn(landedSpace) && player.Cash >= 500;
         isTurnBusy = false;
         RefreshGame();
     }
@@ -571,18 +550,13 @@ public partial class MainPage : ContentPage
         {
             if (session != gameSession)
                 return (false, false);
-            player.Position = (player.Position + 1) % spaces.Count;
-            if (player.Position == 0)
-            {
-                player.Cash += 2000;
+            var stepOutcome = engine.StepPlayerOnce(player, step == steps);
+            if (stepOutcome.PassedStart)
                 passedStart = true;
-                ShowMoneyChanges((player, 2000));
-            }
-            if (step < steps && spaces[player.Position].Type == SpaceType.Spy && player.IsSpy)
-            {
-                player.IsSpy = false;
+            if (stepOutcome.PassedSpy)
                 passedSpy = true;
-            }
+            foreach (var change in stepOutcome.MoneyChanges)
+                ShowMoneyChanges((change.Player, change.Amount));
             StatusLabel.Text = stepCaption != null
                 ? $"{stepCaption}（{step}/{steps}）"
                 : $"{player.Name} 前进中（{step}/{steps}）……";
@@ -597,11 +571,8 @@ public partial class MainPage : ContentPage
 
     private void ApplyEliminations()
     {
-        for (var index = 0; index < players.Count; index++)
-        {
-            if (!players[index].IsEliminated && EliminatePlayer(index))
-                StatusLabel.Text += $" {players[index].Name} 的金币不足，退出游戏。";
-        }
+        foreach (var eliminatedPlayer in engine.ApplyEliminations())
+            StatusLabel.Text += $" {eliminatedPlayer.Name} 的金币不足，退出游戏。";
         if (ActivePlayerCount == 1)
         {
             gameOver = true;
@@ -610,102 +581,12 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private string? ResolveLanding(Player player, string prefix, bool passedStart, bool passedSpy)
-    {
-        var space = spaces[player.Position];
-        if (passedStart)
-            prefix += "经过起点获得 2000 金币，";
-        if (passedSpy)
-            prefix += "经过间谍，间谍身份结束，";
-        switch (space.Type)
-        {
-            case SpaceType.Property when space.Owner >= 0 && space.Owner != currentPlayer:
-                var rent = GetRent(space);
-                if (player.IsSpy)
-                {
-                    var paid = Math.Max(0, Math.Min(rent, players[space.Owner].Cash));
-                    player.Cash += paid;
-                    players[space.Owner].Cash -= rent;
-                    ShowMoneyChanges((player, paid), (players[space.Owner], -paid));
-                    StatusLabel.Text = $"{prefix}以间谍身份来到 {space.Name}，从 {players[space.Owner].Name} 获得 {paid} 金币。";
-                }
-                else
-                {
-                    var paid = Math.Max(0, Math.Min(rent, player.Cash));
-                    player.Cash -= rent;
-                    players[space.Owner].Cash += paid;
-                    ShowMoneyChanges((players[space.Owner], paid), (player, -paid));
-                    StatusLabel.Text = $"{prefix}来到 {space.Name}，支付 {paid} 金币租金给 {players[space.Owner].Name}。";
-                }
-                break;
-            case SpaceType.Property when space.Owner >= 0 && space.Owner == currentPlayer:
-                StatusLabel.Text = $"{prefix}来到 {space.Name}。";
-                break;
-            case SpaceType.Property:
-                StatusLabel.Text = $"{prefix}来到无人拥有的 {space.Name}。";
-                break;
-            case SpaceType.Chance:
-                var chanceOutcome = random.Next(100);
-                if (chanceOutcome < 20)
-                {
-                    var chanceRoll = random.Next(100);
-                    var (cashChange, chanceMessage) = chanceRoll switch
-                    {
-                        < 30 => (100, "助人为乐，获得 100 金币。"),
-                        < 50 => (-200, "付学费，花费 200 金币。"),
-                        < 70 => (-300, "生病住院，花费 300 金币。"),
-                        < 90 => (-500, "遭遇诈骗，花费 500 金币。"),
-                        _ => (900, "中彩票，获得 900 金币。")
-                    };
-                    player.Cash += cashChange;
-                    ShowMoneyChanges((player, cashChange));
-                    StatusLabel.Text = $"{prefix}{chanceMessage}";
-                    break;
-                }
-
-                if (chanceOutcome < 70)
-                {
-                    var cardType = (CardType)random.Next(Enum.GetValues<CardType>().Length);
-                    player.Cards.TryGetValue(cardType, out var cardCount);
-                    player.Cards[cardType] = cardCount + 1;
-                    StatusLabel.Text = $"{prefix}机会：获得一张 {GetCardName(cardType)}。";
-                    break;
-                }
-
-                var stations = new[] { "澳门站", "广州站", "北京站", "上海站" };
-                var stationName = stations[random.Next(stations.Length)];
-                StatusLabel.Text = $"{prefix}机会：获得前往车站的机会，目的地是 {stationName}！";
-                return stationName;
-            case SpaceType.Tax:
-                player.Cash -= 800;
-                ShowMoneyChanges((player, -800));
-                StatusLabel.Text = $"{prefix}缴纳 800 金币城市税。";
-                break;
-            case SpaceType.Jail:
-                player.TurnsToSkip = 1;
-                StatusLabel.Text = $"{prefix}来到坐牢，下一回合停留。";
-                break;
-            case SpaceType.Spy:
-                player.IsSpy = !player.IsSpy;
-                StatusLabel.Text = player.IsSpy
-                    ? $"{prefix}来到间谍，成为间谍。"
-                    : $"{prefix}来到间谍，间谍身份结束。";
-                break;
-            default:
-                StatusLabel.Text = $"{prefix}来到 {space.Name}。";
-                break;
-        }
-
-        return null;
-    }
-
     private void OnBuyClicked(object? sender, EventArgs e)
     {
         var player = players[currentPlayer];
         var space = spaces[player.Position];
-        if (player.Cash < space.Price)
+        if (!engine.BuyProperty(player, space))
             return;
-        player.Cash -= space.Price; space.Owner = currentPlayer;
         ShowMoneyChanges((player, -space.Price));
         StatusLabel.Text = $"{player.Name} 以 {space.Price} 金币买下了 {space.Name}。";
         awaitingDecision = false;
@@ -716,14 +597,9 @@ public partial class MainPage : ContentPage
     {
         var player = players[currentPlayer];
         var space = spaces[player.Position];
-        if (player.Cash < 500)
+        if (!engine.BuildHouse(player, space))
             return;
-        player.Cash -= 500;
         ShowMoneyChanges((player, -500));
-        if (space.HouseCount < 4)
-            space.HouseCount++;
-        else
-            space.HasHotel = true;
 
         StatusLabel.Text = space.HasHotel
             ? $"{player.Name} 花费 500 金币，将 {space.Name} 升级为酒店。"
@@ -758,25 +634,19 @@ public partial class MainPage : ContentPage
     {
         var player = players[currentPlayer];
         var space = spaces[player.Position];
-        var purchasePrice = space.Price * 2;
-        if (player.Cash < purchasePrice)
+        var (success, seller, purchasePrice) = engine.UsePropertyCard(player, space);
+        if (!success || seller == null)
             return;
-        var seller = space.Owner;
-        player.Cash -= purchasePrice;
-        players[space.Owner].Cash += purchasePrice;
-        ShowMoneyChanges((players[seller], purchasePrice), (player, -purchasePrice));
-        space.Owner = currentPlayer;
-        UseCard(player, CardType.Property, $"{player.Name} 使用购地卡，支付 {purchasePrice} 金币给 {players[seller].Name} 买下了 {space.Name}。 ");
+        ShowMoneyChanges((seller, purchasePrice), (player, -purchasePrice));
+        UseCard(player, CardType.Property, $"{player.Name} 使用购地卡，支付 {purchasePrice} 金币给 {seller.Name} 买下了 {space.Name}。 ");
     }
 
     private void OnBuildCardClicked(object? sender, EventArgs e)
     {
         var player = players[currentPlayer];
         var space = spaces[player.Position];
-        if (space.HouseCount < 4)
-            space.HouseCount++;
-        else
-            space.HasHotel = true;
+        if (!GameEngine.ApplyBuildCard(space))
+            return;
 
         var result = space.HasHotel ? $"将 {space.Name} 升级为酒店。" : $"在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
         UseCard(player, CardType.Build, $"{player.Name} 使用建房卡，{result}");
@@ -786,28 +656,20 @@ public partial class MainPage : ContentPage
     {
         var player = players[currentPlayer];
         var space = spaces[player.Position];
-        if (space.HasHotel)
-        {
-            space.HasHotel = false;
-            space.HouseCount = 4;
-            UseCard(player, CardType.Demolish, $"{player.Name} 使用拆房卡，将 {space.Name} 的酒店降级为 4 栋房屋。 ");
-        }
-        else
-        {
-            space.HouseCount--;
-            UseCard(player, CardType.Demolish, $"{player.Name} 使用拆房卡，拆除了 {space.Name} 的一栋房屋。 ");
-        }
+        var wasHotel = space.HasHotel;
+        if (!GameEngine.ApplyDemolishCard(space))
+            return;
+        UseCard(player, CardType.Demolish, wasHotel
+            ? $"{player.Name} 使用拆房卡，将 {space.Name} 的酒店降级为 4 栋房屋。 "
+            : $"{player.Name} 使用拆房卡，拆除了 {space.Name} 的一栋房屋。 ");
     }
 
     private void OnRobCardClicked(object? sender, EventArgs e)
     {
         var player = players[currentPlayer];
-        var victim = players.Where(candidate => candidate != player && !candidate.IsEliminated && candidate.Cash > player.Cash).MaxBy(candidate => candidate.Cash);
-        if (victim == null)
+        var (success, victim, stolenCash) = engine.UseRobCard(player);
+        if (!success || victim == null)
             return;
-        var stolenCash = victim.Cash / 2;
-        victim.Cash -= stolenCash;
-        player.Cash += stolenCash;
         ShowMoneyChanges((player, stolenCash), (victim, -stolenCash));
         UseCard(player, CardType.Rob, $"{player.Name} 使用抢钱卡，从金币最多的 {victim.Name} 手中抢走了 {stolenCash} 金币。 ");
     }
@@ -825,14 +687,14 @@ public partial class MainPage : ContentPage
         if (isTurnBusy || isRollingDice)
             return;
         awaitingDecision = false; awaitingConstruction = false; choosingCard = false; rolledThisTurn = false;
-        currentPlayer = GetNextActivePlayer(currentPlayer);
+        currentPlayer = engine.GetNextActivePlayer(currentPlayer);
         var skippedPlayers = new List<string>();
         while (players[currentPlayer].TurnsToSkip > 0)
         {
             var skippedPlayer = players[currentPlayer];
             skippedPlayer.TurnsToSkip--;
             skippedPlayers.Add(skippedPlayer.Name);
-            currentPlayer = GetNextActivePlayer(currentPlayer);
+            currentPlayer = engine.GetNextActivePlayer(currentPlayer);
         }
         var skippedMessage = skippedPlayers.Count > 0 ? $"{string.Join("、", skippedPlayers)} 在坐牢，本回合停留。" : string.Empty;
         StatusLabel.Text = $"{skippedMessage}轮到 {players[currentPlayer].Name}。掷骰子开始你的回合。";
@@ -850,8 +712,7 @@ public partial class MainPage : ContentPage
         diceBox.Rotation = 0;
         diceBox.Scale = 1;
         FloatingLayer.Children.Clear();
-        foreach (var player in players) { player.Position = 0; player.Cash = startingCash; player.TurnsToSkip = 0; player.IsSpy = false; player.IsEliminated = false; player.Cards.Clear(); }
-        foreach (var space in spaces) { space.Owner = -1; space.HouseCount = 0; space.HasHotel = false; }
+        engine.ResetForLobby(startingCash);
         currentPlayer = 0; awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = true; rolledThisTurn = false; gameOver = false;
         StatusLabel.Text = GetPreGameStatusText();
         RefreshGame();
@@ -878,33 +739,37 @@ public partial class MainPage : ContentPage
         InstructionsButton.IsVisible = choosingPlayerCount;
         RollButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn;
         StopRollButton.IsVisible = isRollingDice;
-        UseCardsButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn && HasUsableCard(active, currentSpace);
+        UseCardsButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn && engine.HasUsableCard(active, currentSpace);
         BuyButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && awaitingDecision && active.Cash >= currentSpace.Price;
         BuildButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && awaitingConstruction;
         BuildButton.Text = spaces[active.Position].HouseCount == 4 ? "升级酒店（500）" : "建房（500）";
         EndTurnButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && rolledThisTurn;
-        SpyCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && HasCard(active, CardType.Spy);
-        PropertyCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && HasCard(active, CardType.Property) && currentSpace.Type == SpaceType.Property && currentSpace.Owner >= 0 && currentSpace.Owner != currentPlayer && active.Cash >= currentSpace.Price * 2;
-        BuildCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && HasCard(active, CardType.Build) && CanConstructOn(currentSpace);
-        DemolishCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && HasCard(active, CardType.Demolish) && currentSpace.Type == SpaceType.Property && (currentSpace.HouseCount > 0 || currentSpace.HasHotel);
-        RobCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && HasCard(active, CardType.Rob) && players.Any(candidate => candidate != active && !candidate.IsEliminated && candidate.Cash > active.Cash);
+        SpyCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && active.HasCard(CardType.Spy);
+        PropertyCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && engine.CanUsePropertyCard(active, currentSpace);
+        BuildCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && active.HasCard(CardType.Build) && GameEngine.CanConstructOn(currentSpace);
+        DemolishCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && active.HasCard(CardType.Demolish) && GameEngine.CanDemolish(currentSpace);
+        RobCardButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard && engine.IsRobCardUsable(active);
         BackFromCardsButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && choosingCard;
         SpyCardButton.Text = GetCardButtonText(active, CardType.Spy);
         PropertyCardButton.Text = GetCardButtonText(active, CardType.Property);
         BuildCardButton.Text = GetCardButtonText(active, CardType.Build);
         DemolishCardButton.Text = GetCardButtonText(active, CardType.Demolish);
         RobCardButton.Text = GetCardButtonText(active, CardType.Rob);
-        foreach (var space in spaces)
+        for (var index = 0; index < spaces.Count; index++)
         {
-            space.DetailsLabel!.Text = space.Type == SpaceType.Property ? $"{space.Price} 金币" : GetSpaceDetail(space.Type);
-            space.TokensLayout!.Children.Clear();
+            var space = spaces[index];
+            spaceDetailsLabels[index].Text = space.Type == SpaceType.Property ? $"{space.Price} 金币" : GetSpaceDetail(space.Type);
+            spaceTokensLayouts[index].Children.Clear();
         }
         var pairStroke = Color.FromArgb("#FF4DA6");
-        foreach (var space in spaces.Where(space => space.Type == SpaceType.Property))
+        for (var index = 0; index < spaces.Count; index++)
         {
+            var space = spaces[index];
+            if (space.Type != SpaceType.Property)
+                continue;
             var owned = space.Owner >= 0;
-            space.Tile!.Stroke = owned ? pairStroke : Color.FromArgb("#BEE0D7");
-            space.Tile.StrokeThickness = owned ? 2.5 : 1;
+            spaceTiles[index].Stroke = owned ? pairStroke : Color.FromArgb("#BEE0D7");
+            spaceTiles[index].StrokeThickness = owned ? 2.5 : 1;
         }
         var innerRowHeight = BoardGrid.HeightRequest / BoardRows;
         foreach (var innerSpace in innerSpaces)
@@ -930,7 +795,7 @@ public partial class MainPage : ContentPage
                 currentPlayerToken = token;
                 ApplyTokenBlink();
             }
-            spaces[player.Position].TokensLayout!.Children.Add(token);
+            spaceTokensLayouts[player.Position].Children.Add(token);
         }
     }
 
@@ -953,69 +818,17 @@ public partial class MainPage : ContentPage
         }
     };
 
-    private int ActivePlayerCount => players.Count(player => !player.IsEliminated);
-
-    private bool EliminatePlayer(int playerIndex)
-    {
-        var player = players[playerIndex];
-        // 现金小于 0 才破产；0 金币仍可保留并做不花钱的操作
-        if (player.Cash >= 0) return false;
-
-        player.IsEliminated = true;
-        foreach (var space in spaces.Where(space => space.Owner == playerIndex))
-            space.Owner = -1;
-        return true;
-    }
-
-    private static bool CanConstructOn(BoardSpace space) =>
-        space.Type == SpaceType.Property &&
-        !space.HasHotel &&
-        !IsStation(space);
-
-    private int GetRent(BoardSpace space)
-    {
-        if (IsStation(space))
-        {
-            var ownedStationCount = spaces.Count(candidate => candidate.Owner == space.Owner && IsStation(candidate));
-            return space.Price / 4 * (1 << (ownedStationCount - 1));
-        }
-
-        return space.Price / 4 * (1 << (space.HouseCount + (space.HasHotel ? 1 : 0)));
-    }
-
-    private static bool IsStation(BoardSpace space) =>
-        space.Name is "澳门站" or "广州站" or "北京站" or "上海站";
-
-    private int GetNextActivePlayer(int playerIndex)
-    {
-        for (var offset = 1; offset <= players.Count; offset++)
-        {
-            var nextPlayerIndex = (playerIndex + offset) % players.Count;
-            if (!players[nextPlayerIndex].IsEliminated)
-                return nextPlayerIndex;
-        }
-
-        return playerIndex;
-    }
+    private int ActivePlayerCount => engine.ActivePlayerCount;
 
     private static (int Row, int Column) GetBoardPosition(int index) => index switch { <= 8 => (4, 8 - index), <= 11 => (12 - index, 0), <= 20 => (0, index - 12), _ => (index - 20, 8) };
-    private bool HasUsableCard(Player player, BoardSpace currentSpace) => IsSpyCardUsable(player) || IsPropertyCardUsable(player, currentSpace) || IsBuildCardUsable(player, currentSpace) || IsDemolishCardUsable(player, currentSpace) || IsRobCardUsable(player);
-    private bool IsSpyCardUsable(Player player) => HasCard(player, CardType.Spy);
-    private bool IsPropertyCardUsable(Player player, BoardSpace currentSpace) => HasCard(player, CardType.Property) && currentSpace.Type == SpaceType.Property && currentSpace.Owner >= 0 && currentSpace.Owner != currentPlayer && player.Cash >= currentSpace.Price * 2;
-    private bool IsBuildCardUsable(Player player, BoardSpace currentSpace) => HasCard(player, CardType.Build) && CanConstructOn(currentSpace);
-    private bool IsDemolishCardUsable(Player player, BoardSpace currentSpace) => HasCard(player, CardType.Demolish) && currentSpace.Type == SpaceType.Property && (currentSpace.HouseCount > 0 || currentSpace.HasHotel);
-    private bool IsRobCardUsable(Player player) => HasCard(player, CardType.Rob) && players.Any(candidate => candidate != player && !candidate.IsEliminated && candidate.Cash > player.Cash);
-    private static bool HasCard(Player player, CardType cardType) => player.Cards.TryGetValue(cardType, out var count) && count > 0;
-    private static string GetCardName(CardType cardType) => cardType switch { CardType.Spy => "间谍卡", CardType.Property => "购地卡", CardType.Build => "建房卡", CardType.Demolish => "拆房卡", CardType.Rob => "抢钱卡", _ => string.Empty };
     private static string GetCardButtonText(Player player, CardType cardType)
     {
-        var name = GetCardName(cardType);
+        var name = GameEngine.GetCardName(cardType);
         return player.Cards.TryGetValue(cardType, out var count) && count > 1 ? $"{name} x{count}" : name;
     }
     private static Color GetSpaceColor(SpaceType type) => Color.FromArgb(type switch { SpaceType.Start => "#1C8C5B", SpaceType.Property => "#167C83", SpaceType.Chance => "#A55F9B", SpaceType.Tax => "#fa756e", SpaceType.Jail => "#76515D", SpaceType.Spy => "#303030", _ => "#3C6D8C" });
     private static string GetSpaceDetail(SpaceType type) => type switch { SpaceType.Start => "经过 +2000", SpaceType.Chance => "随机事件", SpaceType.Tax => "缴纳 800", SpaceType.Jail => "停一回合", SpaceType.Spy => "间谍身份", _ => "安全地带" };
 
-    private sealed class Player(string name, string color, string icon) { public string Name { get; } = name; public string Color { get; } = color; public string Icon { get; } = icon; public string DisplayName => $"玩家{Icon}"; public int Position { get; set; } public int Cash { get; set; } = 8000; public int TurnsToSkip { get; set; } public bool IsSpy { get; set; } public bool IsEliminated { get; set; } public Dictionary<CardType, int> Cards { get; } = new(); public int CardCount => Cards.Values.Sum(); }
     private sealed class StatusTextProxy(Label label, IReadOnlyList<Player> players)
     {
         private string text = string.Empty;
@@ -1064,8 +877,5 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private sealed class BoardSpace(string name, SpaceType type, int price) { public string Name { get; } = name; public SpaceType Type { get; } = type; public int Price { get; } = price; public int Owner { get; set; } = -1; public int HouseCount { get; set; } public bool HasHotel { get; set; } public Label? DetailsLabel { get; set; } public HorizontalStackLayout? TokensLayout { get; set; } public Border? Tile { get; set; } }
     private sealed class InnerSpace(string propertyName, int row, int column) { public string PropertyName { get; } = propertyName; public int Row { get; } = row; public int Column { get; } = column; public Border? Tile { get; set; } public Label? Label { get; set; } }
-    private enum SpaceType { Start, Property, Chance, Tax, Rest, Jail, Spy }
-    private enum CardType { Spy, Property, Build, Demolish, Rob }
 }
