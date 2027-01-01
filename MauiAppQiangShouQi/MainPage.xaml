@@ -37,8 +37,18 @@
                     </VerticalStackLayout>
                 </ScrollView>
             </Border>
+            <Border x:Name="RestartConfirmPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="16" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MinimumWidthRequest="260" MaximumWidthRequest="460">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="重新开始" FontSize="17" FontAttributes="Bold" TextColor="#173F3A" HorizontalTextAlignment="Center" />
+                    <Label Text="当前对局进度将丢失，确定要重新开始吗？" FontSize="13" TextColor="#32635A" HorizontalTextAlignment="Center" LineBreakMode="WordWrap" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Button Grid.Column="0" Text="取消" Clicked="OnCancelRestartClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Button Grid.Column="1" Text="确定" Clicked="OnConfirmRestartClicked" BackgroundColor="#B55C4C" TextColor="White" FontAttributes="Bold" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
         </Grid>
-        <Border x:Name="RightPanel" Grid.Column="1" Background="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" Margin="0,0,0,36" StrokeShape="RoundRectangle 6" VerticalOptions="Center" MaximumHeightRequest="{Binding Source={x:Reference BoardArea}, Path=Height}">
+        <Border x:Name="RightPanel" Grid.Column="1" Background="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 6" VerticalOptions="Center" MaximumHeightRequest="{Binding Source={x:Reference BoardArea}, Path=Height}">
             <ScrollView Orientation="Vertical" HorizontalScrollBarVisibility="Never">
                 <VerticalStackLayout Spacing="8">
                 <Border x:Name="TurnBorder" StrokeThickness="0" Padding="10,6" StrokeShape="RoundRectangle 6">
@@ -61,10 +71,10 @@
                     <Button x:Name="DemolishCardButton" Text="拆房卡" Clicked="OnDemolishCardClicked" BackgroundColor="#B55C4C" TextColor="White" FontAttributes="Bold" />
                     <Button x:Name="RobCardButton" Text="抢钱卡" Clicked="OnRobCardClicked" BackgroundColor="#C58B32" TextColor="#1F2D2C" FontAttributes="Bold" />
                     <Button x:Name="BackFromCardsButton" Text="返回" Clicked="OnBackFromCardsClicked" BackgroundColor="#49615C" TextColor="White" />
+                    <Button x:Name="RestartButton" Text="重新开始" Clicked="OnRestartClicked" BackgroundColor="Transparent" TextColor="#6B8F88" BorderColor="#C9DCD6" BorderWidth="1" FontSize="12" Padding="8,4" HeightRequest="32" MinimumHeightRequest="32" CornerRadius="8" />
                 </VerticalStackLayout>
                 </VerticalStackLayout>
             </ScrollView>
         </Border>
-        <Button x:Name="RestartButton" Grid.ColumnSpan="2" Text="重新开始" Clicked="OnRestartClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" FontSize="12" Padding="10,0" HeightRequest="28" MinimumHeightRequest="28" CornerRadius="7" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,4,4" />
     </Grid>
 </ContentPage>

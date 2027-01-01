@@ -136,7 +136,6 @@ public partial class MainPage : ContentPage
         SettingsPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
-        RestartButton.IsEnabled = false;
     }
 
     private void OnCloseInstructionsClicked(object? sender, EventArgs e) => CloseModal();
@@ -153,7 +152,6 @@ public partial class MainPage : ContentPage
         InstructionsPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
-        RestartButton.IsEnabled = false;
     }
 
     private void CloseModal()
@@ -162,8 +160,8 @@ public partial class MainPage : ContentPage
         ModalLayer.IsVisible = false;
         InstructionsPanel.IsVisible = false;
         SettingsPanel.IsVisible = false;
+        RestartConfirmPanel.IsVisible = false;
         RightPanel.IsEnabled = true;
-        RestartButton.IsEnabled = true;
     }
 
     private void OnPlayerToggleClicked(object? sender, EventArgs e)
@@ -703,8 +701,31 @@ public partial class MainPage : ContentPage
 
     private void OnRestartClicked(object? sender, EventArgs e)
     {
-        if (isModalOpen)
+        if (isModalOpen || choosingPlayerCount || isTurnBusy || isRollingDice)
             return;
+        if (!gameOver)
+        {
+            isModalOpen = true;
+            RestartConfirmPanel.IsVisible = true;
+            InstructionsPanel.IsVisible = false;
+            SettingsPanel.IsVisible = false;
+            ModalLayer.IsVisible = true;
+            RightPanel.IsEnabled = false;
+            return;
+        }
+        PerformRestart();
+    }
+
+    private void OnCancelRestartClicked(object? sender, EventArgs e) => CloseModal();
+
+    private void OnConfirmRestartClicked(object? sender, EventArgs e)
+    {
+        CloseModal();
+        PerformRestart();
+    }
+
+    private void PerformRestart()
+    {
         gameSession++;
         isTurnBusy = false;
         isRollingDice = false;
@@ -737,6 +758,7 @@ public partial class MainPage : ContentPage
         StartGameButton.IsVisible = choosingPlayerCount;
         SettingsButton.IsVisible = choosingPlayerCount;
         InstructionsButton.IsVisible = choosingPlayerCount;
+        RestartButton.IsVisible = !choosingPlayerCount && !busy;
         RollButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn;
         StopRollButton.IsVisible = isRollingDice;
         UseCardsButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn && engine.HasUsableCard(active, currentSpace);
