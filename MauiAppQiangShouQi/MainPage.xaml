@@ -1,0 +1,70 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="MauiAppQiangShouQi.MainPage"
+             Shell.NavBarIsVisible="False"
+             BackgroundColor="#E9F1E8">
+    <Grid x:Name="RootGrid" Padding="5" ColumnDefinitions="1.6*,0.4*" ColumnSpacing="5">
+        <Grid x:Name="BoardArea" Grid.Column="0" SizeChanged="OnBoardAreaSizeChanged">
+            <Border x:Name="BoardFrame" Background="#146C69" Stroke="#0D4847" StrokeThickness="3" Padding="2" StrokeShape="RoundRectangle 4" HorizontalOptions="Center" VerticalOptions="Center">
+                <Grid x:Name="BoardGrid" WidthRequest="620" HeightRequest="310" RowSpacing="2" ColumnSpacing="2" />
+            </Border>
+        </Grid>
+        <Grid x:Name="FloatingLayer" Grid.Column="0" InputTransparent="True" />
+        <Grid x:Name="ModalLayer" Grid.Column="0" BackgroundColor="#A6000000" IsVisible="False" Margin="10">
+            <Border x:Name="InstructionsPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MaximumWidthRequest="560" MaximumHeightRequest="{Binding Source={x:Reference ModalLayer}, Path=Height}">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                    <Label Grid.Row="0" Text="游戏说明" FontSize="18" FontAttributes="Bold" TextColor="#173F3A" HorizontalTextAlignment="Center" />
+                    <ScrollView Grid.Row="1" VerticalScrollBarVisibility="Default">
+                        <Label x:Name="InstructionsLabel" TextColor="#173F3A" FontSize="13" LineHeight="1.25" LineBreakMode="WordWrap" />
+                    </ScrollView>
+                    <Button Grid.Row="2" Text="关闭" Clicked="OnCloseInstructionsClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" />
+                </Grid>
+            </Border>
+            <Border x:Name="SettingsPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MinimumWidthRequest="280" MaximumWidthRequest="560" MaximumHeightRequest="{Binding Source={x:Reference ModalLayer}, Path=Height}">
+                <ScrollView VerticalScrollBarVisibility="Default">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="游戏设置" FontSize="18" FontAttributes="Bold" TextColor="#173F3A" HorizontalTextAlignment="Center" />
+                        <Label Text="选择参与的玩家（至少 2 人）" FontSize="13" TextColor="#32635A" />
+                        <Button x:Name="Player1ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="0" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Button x:Name="Player2ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="1" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Button x:Name="Player3ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="2" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Button x:Name="Player4ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="3" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Label Text="每人初始金币" FontSize="13" TextColor="#32635A" />
+                        <Entry x:Name="StartingCashEntry" Keyboard="Numeric" Text="8000" TextColor="#173F3A" PlaceholderColor="#7A9A93" BackgroundColor="#EDF4F0" FontSize="16" HorizontalTextAlignment="Center" />
+                        <Label x:Name="SettingsHintLabel" FontSize="12" TextColor="#C0392B" LineBreakMode="WordWrap" />
+                        <Button Text="完成" Clicked="OnSaveSettingsClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
+                    </VerticalStackLayout>
+                </ScrollView>
+            </Border>
+        </Grid>
+        <Border x:Name="RightPanel" Grid.Column="1" Background="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" Margin="0,0,0,36" StrokeShape="RoundRectangle 6" VerticalOptions="Center" MaximumHeightRequest="{Binding Source={x:Reference BoardArea}, Path=Height}">
+            <ScrollView Orientation="Vertical" HorizontalScrollBarVisibility="Never">
+                <VerticalStackLayout Spacing="8">
+                <Border x:Name="TurnBorder" StrokeThickness="0" Padding="10,6" StrokeShape="RoundRectangle 6">
+                    <Label x:Name="TurnLabel" TextColor="White" FontAttributes="Bold" HorizontalOptions="Fill" HorizontalTextAlignment="Center" VerticalOptions="Center" VerticalTextAlignment="Center" />
+                </Border>
+                <Label x:Name="StatusLabelView" TextColor="#173F3A" FontSize="16" LineBreakMode="WordWrap" />
+                <VerticalStackLayout Spacing="8">
+                    <Button x:Name="StartGameButton" Text="开始游戏" Clicked="OnStartGameClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="SettingsButton" Text="游戏设置" Clicked="OnSettingsClicked" BackgroundColor="#537A70" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="InstructionsButton" Text="游戏说明" Clicked="OnInstructionsClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="RollButton" Text="掷骰子" Clicked="OnRollClicked" BackgroundColor="#E3B341" TextColor="#1F2D2C" FontAttributes="Bold" />
+                    <Button x:Name="StopRollButton" Text="停！" Clicked="OnStopRollClicked" BackgroundColor="#D94F4F" TextColor="White" FontAttributes="Bold" IsVisible="False" />
+                    <Button x:Name="UseCardsButton" Text="使用卡片" Clicked="OnUseCardsClicked" BackgroundColor="#537A70" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="BuyButton" Text="购买街区" Clicked="OnBuyClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="BuildButton" Clicked="OnBuildClicked" BackgroundColor="#A55F9B" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="EndTurnButton" Text="结束回合" Clicked="OnEndTurnClicked" BackgroundColor="#49615C" TextColor="White" />
+                    <Button x:Name="SpyCardButton" Text="间谍卡" Clicked="OnSpyCardClicked" BackgroundColor="#303030" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="PropertyCardButton" Text="购地卡" Clicked="OnPropertyCardClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="BuildCardButton" Text="建房卡" Clicked="OnBuildCardClicked" BackgroundColor="#A55F9B" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="DemolishCardButton" Text="拆房卡" Clicked="OnDemolishCardClicked" BackgroundColor="#B55C4C" TextColor="White" FontAttributes="Bold" />
+                    <Button x:Name="RobCardButton" Text="抢钱卡" Clicked="OnRobCardClicked" BackgroundColor="#C58B32" TextColor="#1F2D2C" FontAttributes="Bold" />
+                    <Button x:Name="BackFromCardsButton" Text="返回" Clicked="OnBackFromCardsClicked" BackgroundColor="#49615C" TextColor="White" />
+                </VerticalStackLayout>
+                </VerticalStackLayout>
+            </ScrollView>
+        </Border>
+        <Button x:Name="RestartButton" Grid.ColumnSpan="2" Text="重新开始" Clicked="OnRestartClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" FontSize="12" Padding="10,0" HeightRequest="28" MinimumHeightRequest="28" CornerRadius="7" HorizontalOptions="End" VerticalOptions="End" Margin="0,0,4,4" />
+    </Grid>
+</ContentPage>
