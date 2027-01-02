@@ -21,6 +21,8 @@
   <ItemGroup>
     <Compile Include="..\MauiAppQiangShouQi\Game\GameTypes.cs" Link="Game\GameTypes.cs" />
     <Compile Include="..\MauiAppQiangShouQi\Game\GameEngine.cs" Link="Game\GameEngine.cs" />
+    <Compile Include="..\MauiAppQiangShouQi\Game\GameSnapshotStore.cs" Link="Game\GameSnapshotStore.cs" />
+    <Compile Include="..\MauiAppQiangShouQi\Game\GameRecordStore.cs" Link="Game\GameRecordStore.cs" />
   </ItemGroup>
 
 </Project>

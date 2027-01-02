@@ -21,20 +21,45 @@
                     <Button x:Name="CloseInstructionsButton" Grid.Row="2" Text="关闭" Clicked="OnCloseInstructionsClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" />
                 </Grid>
             </Border>
-            <Border x:Name="SettingsPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MinimumWidthRequest="280" MaximumWidthRequest="560" MaximumHeightRequest="{Binding Source={x:Reference ModalLayer}, Path=Height}">
+            <Border x:Name="SettingsPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MinimumWidthRequest="330" MaximumWidthRequest="620" MaximumHeightRequest="{Binding Source={x:Reference ModalLayer}, Path=Height}">
                 <ScrollView x:Name="SettingsScrollView" VerticalScrollBarVisibility="Default">
                     <VerticalStackLayout Spacing="8">
                         <Label Text="游戏设置" FontSize="18" FontAttributes="Bold" TextColor="#173F3A" HorizontalTextAlignment="Center" />
-                        <Label Text="选择参与的玩家（至少 2 人）" FontSize="13" TextColor="#32635A" />
-                        <Button x:Name="Player1ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="0" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
-                        <Button x:Name="Player2ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="1" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
-                        <Button x:Name="Player3ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="2" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
-                        <Button x:Name="Player4ToggleButton" Clicked="OnPlayerToggleClicked" CommandParameter="3" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
-                        <Label Text="每人初始金币" FontSize="13" TextColor="#32635A" />
-                        <Entry x:Name="StartingCashEntry" Keyboard="Numeric" Text="8000" TextColor="#173F3A" PlaceholderColor="#7A9A93" BackgroundColor="#EDF4F0" FontSize="16" HorizontalTextAlignment="Center" />
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                            <Button x:Name="CashMinusButton" Grid.Column="0" Text="-1000" Clicked="OnCashMinusClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
-                            <Button x:Name="CashPlusButton" Grid.Column="1" Text="+1000" Clicked="OnCashPlusClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" />
+                        <Label Text="玩家模式：手动 / 半自动 / 全自动，至少 2 人参与。游戏中不能把玩家改为不参与。" FontSize="12" TextColor="#32635A" LineBreakMode="WordWrap" />
+                        <VerticalStackLayout x:Name="PlayerSettingsContainer" Spacing="5" />
+                        <BoxView HeightRequest="1" Color="#DCE8E3" />
+                        <VerticalStackLayout x:Name="StartingCashSection" Spacing="6">
+                            <Label Text="每人初始金币（仅开局前可调整）" FontSize="12" TextColor="#32635A" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <Entry x:Name="StartingCashEntry" Grid.Column="0" Keyboard="Numeric" Text="8000" TextColor="#173F3A" PlaceholderColor="#7A9A93" BackgroundColor="#EDF4F0" FontSize="15" HorizontalTextAlignment="Center" HeightRequest="40" />
+                                <Button x:Name="CashMinusButton" Grid.Column="1" Text="-1000" Clicked="OnCashMinusClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" FontSize="12" Padding="10,0" HeightRequest="40" />
+                                <Button x:Name="CashPlusButton" Grid.Column="2" Text="+1000" Clicked="OnCashPlusClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" FontSize="12" Padding="10,0" HeightRequest="40" />
+                            </Grid>
+                        </VerticalStackLayout>
+                        <BoxView HeightRequest="1" Color="#DCE8E3" />
+                        <Label Text="游戏节奏（经过起点获得的奖励）" FontSize="12" TextColor="#32635A" />
+                        <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
+                            <Slider x:Name="SpeedSlider" Grid.Row="0" Minimum="0" Maximum="3" Value="2" ValueChanged="OnSpeedSliderChanged" MinimumTrackColor="#207C5E" MaximumTrackColor="#C9DCD6" ThumbColor="#207C5E" />
+                            <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" Margin="18,0,18,0" InputTransparent="True">
+                                <BoxView Grid.Column="0" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
+                                <BoxView Grid.Column="1" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
+                                <BoxView Grid.Column="2" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
+                                <BoxView Grid.Column="3" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
+                            </Grid>
+                            <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*">
+                                <Label x:Name="SpeedLabel0" Grid.Column="0" Text="超快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                <Label x:Name="SpeedLabel1" Grid.Column="1" Text="快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                <Label x:Name="SpeedLabel2" Grid.Column="2" Text="平衡" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                <Label x:Name="SpeedLabel3" Grid.Column="3" Text="慢" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                            </Grid>
+                        </Grid>
+                        <Label x:Name="SpeedHintLabel" FontSize="12" TextColor="#32635A" LineBreakMode="WordWrap" />
+                        <BoxView HeightRequest="1" Color="#DCE8E3" />
+                        <Label Text="声音与震动（可随时开关）" FontSize="12" TextColor="#32635A" />
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                            <Button x:Name="MusicToggleButton" Grid.Column="0" Clicked="OnMusicToggleClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" FontSize="12" Padding="4,0" HeightRequest="36" />
+                            <Button x:Name="SfxToggleButton" Grid.Column="1" Clicked="OnSfxToggleClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" FontSize="12" Padding="4,0" HeightRequest="36" />
+                            <Button x:Name="VibrateToggleButton" Grid.Column="2" Clicked="OnVibrateToggleClicked" BackgroundColor="#EDF4F0" TextColor="#173F3A" BorderColor="#B9CFCA" BorderWidth="1" FontAttributes="Bold" FontSize="12" Padding="4,0" HeightRequest="36" />
                         </Grid>
                         <Label x:Name="SettingsHintLabel" FontSize="12" TextColor="#C0392B" LineBreakMode="WordWrap" />
                         <Button x:Name="SaveSettingsButton" Text="完成" Clicked="OnSaveSettingsClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
@@ -51,6 +76,15 @@
                     </Grid>
                 </VerticalStackLayout>
             </Border>
+            <Border x:Name="LogPanel" IsVisible="False" BackgroundColor="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 8" HorizontalOptions="Center" VerticalOptions="Center" MinimumWidthRequest="320" MaximumWidthRequest="560" MaximumHeightRequest="{Binding Source={x:Reference ModalLayer}, Path=Height}">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                    <Label Grid.Row="0" Text="战绩与对局日志" FontSize="18" FontAttributes="Bold" TextColor="#173F3A" HorizontalTextAlignment="Center" />
+                    <ScrollView x:Name="LogScrollView" Grid.Row="1" VerticalScrollBarVisibility="Default">
+                        <Label x:Name="LogLabel" TextColor="#173F3A" FontSize="12" LineHeight="1.25" LineBreakMode="WordWrap" />
+                    </ScrollView>
+                    <Button x:Name="CloseLogButton" Grid.Row="2" Text="关闭" Clicked="OnCloseLogClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" />
+                </Grid>
+            </Border>
         </Grid>
         <Border x:Name="RightPanel" Grid.Column="1" Background="White" Stroke="#B9CFCA" StrokeThickness="1" Padding="12" StrokeShape="RoundRectangle 6" VerticalOptions="Center" MaximumHeightRequest="{Binding Source={x:Reference BoardArea}, Path=Height}">
             <ScrollView x:Name="RightScrollView" Orientation="Vertical" HorizontalScrollBarVisibility="Never">
@@ -61,8 +95,6 @@
                 <Label x:Name="StatusLabelView" TextColor="#173F3A" FontSize="16" LineBreakMode="WordWrap" />
                 <VerticalStackLayout Spacing="8">
                     <Button x:Name="StartGameButton" Text="开始游戏" Clicked="OnStartGameClicked" BackgroundColor="#207C5E" TextColor="White" FontAttributes="Bold" />
-                    <Button x:Name="SettingsButton" Text="游戏设置" Clicked="OnSettingsClicked" BackgroundColor="#537A70" TextColor="White" FontAttributes="Bold" />
-                    <Button x:Name="InstructionsButton" Text="游戏说明" Clicked="OnInstructionsClicked" BackgroundColor="#49615C" TextColor="White" FontAttributes="Bold" />
                     <Button x:Name="RollButton" Text="掷骰子" Clicked="OnRollClicked" BackgroundColor="#E3B341" TextColor="#1F2D2C" FontAttributes="Bold" />
                     <Button x:Name="StopRollButton" Text="停！" Clicked="OnStopRollClicked" BackgroundColor="#D94F4F" TextColor="White" FontAttributes="Bold" IsVisible="False" />
                     <Button x:Name="UseCardsButton" Text="使用卡片" Clicked="OnUseCardsClicked" BackgroundColor="#537A70" TextColor="White" FontAttributes="Bold" />
@@ -75,6 +107,10 @@
                     <Button x:Name="DemolishCardButton" Text="拆房卡" Clicked="OnDemolishCardClicked" BackgroundColor="#B55C4C" TextColor="White" FontAttributes="Bold" />
                     <Button x:Name="RobCardButton" Text="抢钱卡" Clicked="OnRobCardClicked" BackgroundColor="#C58B32" TextColor="#1F2D2C" FontAttributes="Bold" />
                     <Button x:Name="BackFromCardsButton" Text="返回" Clicked="OnBackFromCardsClicked" BackgroundColor="#49615C" TextColor="White" />
+                    <BoxView HeightRequest="1" Color="#E2ECE8" Margin="0,4,0,0" />
+                    <Button x:Name="InstructionsButton" Text="游戏说明" Clicked="OnInstructionsClicked" BackgroundColor="Transparent" TextColor="#6B8F88" BorderColor="#C9DCD6" BorderWidth="1" FontSize="12" Padding="8,4" HeightRequest="32" MinimumHeightRequest="32" CornerRadius="8" />
+                    <Button x:Name="SettingsButton" Text="游戏设置" Clicked="OnSettingsClicked" BackgroundColor="Transparent" TextColor="#6B8F88" BorderColor="#C9DCD6" BorderWidth="1" FontSize="12" Padding="8,4" HeightRequest="32" MinimumHeightRequest="32" CornerRadius="8" />
+                    <Button x:Name="LogButton" Text="战绩与日志" Clicked="OnLogClicked" BackgroundColor="Transparent" TextColor="#6B8F88" BorderColor="#C9DCD6" BorderWidth="1" FontSize="12" Padding="8,4" HeightRequest="32" MinimumHeightRequest="32" CornerRadius="8" />
                     <Button x:Name="RestartButton" Text="重新开始" Clicked="OnRestartClicked" BackgroundColor="Transparent" TextColor="#6B8F88" BorderColor="#C9DCD6" BorderWidth="1" FontSize="12" Padding="8,4" HeightRequest="32" MinimumHeightRequest="32" CornerRadius="8" />
                 </VerticalStackLayout>
                 </VerticalStackLayout>

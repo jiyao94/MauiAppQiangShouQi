@@ -20,6 +20,7 @@ public class GameEngineTests
         var engine = new GameEngine();
         if (selected.Length == 0)
             selected = new[] { true, true, true, true };
+        engine.Speed = GameSpeed.Slow;
         engine.StartGame(selected, startingCash);
         return engine;
     }
@@ -527,5 +528,171 @@ public class GameEngineTests
         Assert.Equal(-1, space.Owner);
         Assert.Equal(0, space.HouseCount);
         Assert.False(space.HasHotel);
+    }
+
+    [Fact]
+    public void GameSpeed_ControlsStartBonus_WithBalancedDefault()
+    {
+        var engine = new GameEngine();
+        Assert.Equal(GameSpeed.Balanced, engine.Speed);
+        Assert.Equal(1500, engine.StartBonus);
+
+        var expected = new Dictionary<GameSpeed, int>
+        {
+            [GameSpeed.UltraFast] = 500,
+            [GameSpeed.Fast] = 1000,
+            [GameSpeed.Balanced] = 1500,
+            [GameSpeed.Slow] = 2000
+        };
+        foreach (var pair in expected)
+        {
+            var game = CreateStartedGame();
+            game.Speed = pair.Key;
+            var player = game.Players[0];
+            player.Position = 23;
+            game.MovePlayerSteps(player, 1);
+            Assert.Equal(8000 + pair.Value, player.Cash);
+        }
+    }
+
+    [Fact]
+    public void StartGame_UsesPlayerControlModes_AndSkipsInactivePlayers()
+    {
+        var engine = new GameEngine();
+        engine.Players[0].Control = PlayerControl.Auto;
+        engine.Players[1].Control = PlayerControl.Inactive;
+        engine.Players[2].Control = PlayerControl.SemiAuto;
+        engine.Players[3].Control = PlayerControl.Inactive;
+
+        Assert.Equal(0, engine.StartGame(4000));
+        Assert.False(engine.Players[0].IsEliminated);
+        Assert.True(engine.Players[1].IsEliminated);
+        Assert.False(engine.Players[2].IsEliminated);
+        Assert.True(engine.Players[3].IsEliminated);
+        Assert.Equal(PlayerControl.Auto, engine.Players[0].Control);
+        Assert.Equal(PlayerControl.SemiAuto, engine.Players[2].Control);
+        Assert.Equal(4000, engine.Players[0].Cash);
+        Assert.Equal(4000, engine.Players[2].Cash);
+
+        engine.Players[0].Control = PlayerControl.Inactive;
+        engine.Players[2].Control = PlayerControl.Inactive;
+        Assert.Throws<InvalidOperationException>(() => engine.StartGame(4000));
+    }
+
+    [Fact]
+    public void SnapshotStore_RoundTripsFullGameState()
+    {
+        var engine = CreateStartedGame(7000, true, true, true, false);
+        var player = engine.Players[0];
+        player.Position = 9;
+        player.Cash = 4321;
+        player.TurnsToSkip = 2;
+        player.IsSpy = true;
+        player.Control = PlayerControl.Auto;
+        player.Cards[CardType.Rob] = 2;
+        player.Cards[CardType.Spy] = 1;
+        engine.Players[2].Control = PlayerControl.SemiAuto;
+        engine.Speed = GameSpeed.Fast;
+        var space = Space(engine, "柳岸街");
+        space.Owner = 0;
+        space.HouseCount = 3;
+        space.HasHotel = true;
+
+        var path = Path.Combine(Path.GetTempPath(), $"qiangshouqi-snapshot-{Guid.NewGuid():N}.txt");
+        try
+        {
+            GameSnapshotStore.Save(path, engine, 2, true, false, true, 7);
+            var snapshot = GameSnapshotStore.Load(path);
+            Assert.NotNull(snapshot);
+
+            var restored = new GameEngine();
+            Assert.True(GameSnapshotStore.Apply(snapshot!, restored));
+            Assert.Equal(2, snapshot!.CurrentPlayer);
+            Assert.Equal(7, snapshot.TurnNumber);
+            Assert.True(snapshot.RolledThisTurn);
+            Assert.False(snapshot.AwaitingDecision);
+            Assert.True(snapshot.AwaitingConstruction);
+            Assert.Equal(GameSpeed.Fast, restored.Speed);
+            Assert.Equal(1000, restored.StartBonus);
+
+            var restoredPlayer = restored.Players[0];
+            Assert.Equal(PlayerControl.Auto, restoredPlayer.Control);
+            Assert.Equal(9, restoredPlayer.Position);
+            Assert.Equal(4321, restoredPlayer.Cash);
+            Assert.Equal(2, restoredPlayer.TurnsToSkip);
+            Assert.True(restoredPlayer.IsSpy);
+            Assert.False(restoredPlayer.IsEliminated);
+            Assert.Equal(2, restoredPlayer.Cards[CardType.Rob]);
+            Assert.Equal(1, restoredPlayer.Cards[CardType.Spy]);
+            Assert.Equal(PlayerControl.SemiAuto, restored.Players[2].Control);
+            Assert.True(restored.Players[3].IsEliminated);
+
+            var restoredSpace = Space(restored, "柳岸街");
+            Assert.Equal(0, restoredSpace.Owner);
+            Assert.Equal(3, restoredSpace.HouseCount);
+            Assert.True(restoredSpace.HasHotel);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SnapshotStore_ReturnsNullForMissingOrCorruptFile()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"qiangshouqi-missing-{Guid.NewGuid():N}.txt");
+        Assert.Null(GameSnapshotStore.Load(missing));
+
+        var corrupt = Path.Combine(Path.GetTempPath(), $"qiangshouqi-corrupt-{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllText(corrupt, "not-a-snapshot");
+            Assert.Null(GameSnapshotStore.Load(corrupt));
+        }
+        finally
+        {
+            if (File.Exists(corrupt))
+                File.Delete(corrupt);
+        }
+    }
+
+    [Fact]
+    public void RecordStore_AppendsLoadsAndKeepsMostRecentEntries()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"qiangshouqi-records-{Guid.NewGuid():N}.txt");
+        try
+        {
+            GameRecordStore.Append(path, new GameRecord
+            {
+                EndedAt = new DateTime(2027, 1, 2, 10, 0, 0),
+                WinnerIndex = 1,
+                PlayerCount = 3,
+                Rounds = 12,
+                DurationSeconds = 95
+            });
+            GameRecordStore.Append(path, new GameRecord
+            {
+                EndedAt = new DateTime(2027, 1, 2, 11, 30, 0),
+                WinnerIndex = 3,
+                PlayerCount = 4,
+                Rounds = 20,
+                DurationSeconds = 200
+            }, maxRecords: 1);
+
+            var records = GameRecordStore.Load(path);
+            var record = Assert.Single(records);
+            Assert.Equal(new DateTime(2027, 1, 2, 11, 30, 0), record.EndedAt);
+            Assert.Equal(3, record.WinnerIndex);
+            Assert.Equal(4, record.PlayerCount);
+            Assert.Equal(20, record.Rounds);
+            Assert.Equal(200, record.DurationSeconds);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
     }
 }

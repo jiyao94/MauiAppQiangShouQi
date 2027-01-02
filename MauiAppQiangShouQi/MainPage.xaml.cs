@@ -1,6 +1,9 @@
-﻿using Microsoft.Maui.Controls.Shapes;
+﻿using System.Text;
+using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Dispatching;
+using Microsoft.Maui.Storage;
 using MauiAppQiangShouQi.Game;
+using MauiAppQiangShouQi.Services;
 using Player = MauiAppQiangShouQi.Game.PlayerState;
 using BoardSpace = MauiAppQiangShouQi.Game.BoardSpaceState;
 using SpaceType = MauiAppQiangShouQi.Game.SpaceType;
@@ -14,6 +17,10 @@ public partial class MainPage : ContentPage
 {
     private const int BoardColumns = GameEngine.BoardColumns;
     private const int BoardRows = GameEngine.BoardRows;
+    private const string SaveFileName = "savegame.txt";
+    private const string RecordsFileName = "records.txt";
+    private static readonly string[] PlayerModeNames = { "手动", "半自动", "全自动", "不参与" };
+    private static readonly string[] SpeedNames = { "超快", "快", "平衡", "慢" };
     private readonly Random random = new();
     private readonly GameEngine engine = new();
     private List<Player> players => engine.Players;
@@ -59,15 +66,27 @@ public partial class MainPage : ContentPage
     private IDispatcherTimer? tokenBlinkTimer;
     private bool isModalOpen;
     private int startingCash = 8000;
-    private readonly bool[] selectedPlayers = { true, true, true, true };
-    private Button[] playerToggleButtons = null!;
-    private StatusTextProxy StatusLabel { get; set; } = null!;
+    private GameSpeed gameSpeed = GameSpeed.Balanced;
+    private Button[][] playerModeButtons = null!;
+    private Label[] playerModeLabels = null!;
+    private bool isSyncingSpeed;
+    private string savePath = string.Empty;
+    private string recordsPath = string.Empty;
+    private readonly List<string> gameLog = new();
+    private List<GameRecord> gameRecords = new();
+    private int turnNumber = 1;
+    private DateTime gameStartedAt;
+    private int initialParticipantCount;
+    private bool gameRecorded;
+    private int automationGeneration;
     private int gameSession;
+    private readonly HashSet<Button> hapticButtons = new();
+    private StatusTextProxy StatusLabel { get; set; } = null!;
     public static MainPage? Current { get; private set; }
     public static bool IsTvDevice { get; set; }
     private Dictionary<Button, EventHandler> remoteHandlers = null!;
     private Button[] remotePanelOrder = null!;
-    private Button[] remoteSettingsOrder = null!;
+    private List<Button> remoteSettingsOrder = null!;
     private Button[] remoteCardOrder = null!;
     private Button[] remoteConfirmOrder = null!;
     private Button? remoteFocusedButton;
@@ -76,8 +95,12 @@ public partial class MainPage : ContentPage
     {
         InitializeComponent();
         Current = this;
+        savePath = System.IO.Path.Combine(FileSystem.AppDataDirectory, SaveFileName);
+        recordsPath = System.IO.Path.Combine(FileSystem.AppDataDirectory, RecordsFileName);
+        LoadSettings();
         StatusLabel = new StatusTextProxy(StatusLabelView, players);
         BuildBoard();
+        BuildPlayerSettingsUi();
         tokenBlinkTimer = Dispatcher.CreateTimer();
         tokenBlinkTimer.Interval = TimeSpan.FromMilliseconds(420);
         tokenBlinkTimer.Tick += (_, _) =>
@@ -86,17 +109,23 @@ public partial class MainPage : ContentPage
             ApplyTokenBlink();
         };
         tokenBlinkTimer.Start();
-        playerToggleButtons = new[] { Player1ToggleButton, Player2ToggleButton, Player3ToggleButton, Player4ToggleButton };
-        RefreshSettingsUi();
+        InitializeRemoteNavigation();
         InstructionsLabel.Text = """
             游戏目标
             • 2~4 位玩家轮流掷骰子，每人初始金币可在“游戏设置”中调整（默认 8000）。
             • 金币小于 0 时破产出局，最后剩下的玩家获胜；金币恰好为 0 不会出局，仍可进行不花钱的操作。
-            • 电视遥控器：方向键移动焦点，确认键选择，返回键关闭弹窗或退出卡片菜单。
+            • 游戏说明、游戏设置、战绩与日志在右侧菜单靠下的位置，游戏中也可随时打开。
+            • 对局会自动保存，退出应用后再次打开可继续上一局。
+
+            玩家模式（游戏设置中可随时调整）
+            • 手动：所有操作由玩家自己完成。
+            • 半自动：自动摇骰子；没有购地/建房或可用卡片选项时自动结束回合，有选择时等待玩家决定。
+            • 全自动：电脑 AI 自动完成摇骰、买地、建房、使用卡片和结束回合。
+            • 不参与：该玩家不出现在对局中。游戏开始后不能再改为不参与，初始金币也只能在开局前调整。
 
             行棋与起点
             • 点击“掷骰子”后点数滚动，点击“停！”锁定点数，棋子逐格前进。
-            • 经过或停在起点格可获得 2000 金币；经过间谍格（未停在间谍格）会解除间谍身份。
+            • 经过或停在起点格可获得当前节奏对应的金币：超快 500、快 1000、平衡 1500、慢 2000（默认平衡 1500）；经过间谍格（未停在间谍格）会解除间谍身份。
 
             地产与租金
             • 停在无主地产可以购买；停在他人地产需支付租金；停在自有地产可以花 500 金币建房（最多 4 栋房屋，再建一次升级酒店）。
@@ -116,16 +145,317 @@ public partial class MainPage : ContentPage
             • 建房卡：免费在所在格建造房屋或升级酒店。
             • 拆房卡：拆除所在格的一栋房屋，或将酒店降级为 4 栋房屋。
             • 抢钱卡：抢走金币最多的对手一半金币；自己金币最多（或并列最多）时不能使用。
+
+            声音、震动与记录
+            • 背景音乐、音效、震动可在“游戏设置”中分别开关；每次点击按钮会有轻微震动。
+            • 战绩与日志会记录历史胜负和本局每一步事件。
             """;
-        InitializeRemoteNavigation();
-        StatusLabel.Text = GetPreGameStatusText();
-        RefreshGame();
-        if (IsTvDevice)
-            SetRemoteFocus(StartGameButton);
+        var restored = TryRestoreSavedGame();
+        RefreshSettingsUi();
+        if (restored)
+        {
+            RefreshGame();
+            ScheduleAutomation();
+            if (IsTvDevice)
+                SetRemoteFocus(RollButton.IsVisible ? RollButton : EndTurnButton);
+        }
+        else
+        {
+            StatusLabel.Text = GetPreGameStatusText();
+            RefreshGame();
+            if (IsTvDevice)
+                SetRemoteFocus(StartGameButton);
+        }
+        AttachButtonHaptics();
     }
 
-    private string GetPreGameStatusText() =>
-        $"已选 {selectedPlayers.Count(selected => selected)} 位玩家，每人 {startingCash} 金币。可打开“游戏设置”调整，点击“开始游戏”开局。";
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        AttachButtonHaptics();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        SaveForBackground();
+    }
+
+    public void SaveForBackground()
+    {
+        if (isTurnBusy || isRollingDice)
+            return;
+        SaveGame();
+    }
+
+    private void LoadSettings()
+    {
+        startingCash = Math.Clamp(Preferences.Default.Get("startingCash", 8000), 1, GameEngine.MaxStartingCash);
+        gameSpeed = (GameSpeed)Math.Clamp(Preferences.Default.Get("gameSpeed", (int)GameSpeed.Balanced), 0, 3);
+        for (var index = 0; index < players.Count; index++)
+        {
+            var control = (PlayerControl)Math.Clamp(Preferences.Default.Get($"playerControl{index}", 0), 0, (int)PlayerControl.Inactive);
+            players[index].Control = control;
+        }
+        if (players.Count(player => player.Control != PlayerControl.Inactive) < 2)
+        {
+            foreach (var player in players)
+                player.Control = PlayerControl.Manual;
+        }
+        var music = Preferences.Default.Get("music", true);
+        var sound = Preferences.Default.Get("sfx", true);
+        var vibration = Preferences.Default.Get("vibration", true);
+        engine.Speed = gameSpeed;
+        gameRecords = GameRecordStore.Load(recordsPath);
+        GameAudio.Initialize(music, sound, vibration);
+    }
+
+    private void PersistSettings()
+    {
+        try
+        {
+            Preferences.Default.Set("startingCash", startingCash);
+            Preferences.Default.Set("gameSpeed", (int)gameSpeed);
+            for (var index = 0; index < players.Count; index++)
+                Preferences.Default.Set($"playerControl{index}", (int)players[index].Control);
+            Preferences.Default.Set("music", GameAudio.MusicEnabled);
+            Preferences.Default.Set("sfx", GameAudio.SoundEnabled);
+            Preferences.Default.Set("vibration", GameAudio.VibrationEnabled);
+        }
+        catch
+        {
+            // 忽略本地设置写入失败
+        }
+    }
+
+    private string GetPreGameStatusText()
+    {
+        var participants = players.Count(player => player.Control != PlayerControl.Inactive);
+        var autoCount = players.Count(player => player.Control is PlayerControl.Auto or PlayerControl.SemiAuto);
+        return $"已选 {participants} 位玩家（其中 {autoCount} 位自动/半自动），每人 {startingCash} 金币，节奏“{GetSpeedName(gameSpeed)}”（经过起点 +{GameEngine.GetStartBonus(gameSpeed)}）。点击“开始游戏”开局。";
+    }
+
+    private static string GetSpeedName(GameSpeed speed) => speed switch
+    {
+        GameSpeed.UltraFast => "超快",
+        GameSpeed.Fast => "快",
+        GameSpeed.Balanced => "平衡",
+        _ => "慢"
+    };
+
+    private void BuildPlayerSettingsUi()
+    {
+        PlayerSettingsContainer.Children.Clear();
+        playerModeButtons = new Button[players.Count][];
+        playerModeLabels = new Label[players.Count];
+        for (var index = 0; index < players.Count; index++)
+        {
+            var row = new Grid
+            {
+                ColumnSpacing = 4,
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(new GridLength(84)),
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Star)
+                }
+            };
+            var label = new Label
+            {
+                Text = $"{players[index].Icon} 玩家{index + 1}",
+                FontSize = 12,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = Color.FromArgb("#173F3A"),
+                VerticalOptions = LayoutOptions.Center,
+                LineBreakMode = LineBreakMode.TailTruncation
+            };
+            playerModeLabels[index] = label;
+            row.Add(label, 0, 0);
+            var buttons = new Button[4];
+            for (var modeIndex = 0; modeIndex < 4; modeIndex++)
+            {
+                var button = new Button
+                {
+                    Text = PlayerModeNames[modeIndex],
+                    CommandParameter = $"{index}:{modeIndex}",
+                    FontSize = 11,
+                    FontAttributes = FontAttributes.Bold,
+                    Padding = new Thickness(0),
+                    HeightRequest = 30,
+                    MinimumHeightRequest = 30,
+                    CornerRadius = 6,
+                    BorderWidth = 1,
+                    BorderColor = Color.FromArgb("#B9CFCA"),
+                    BackgroundColor = Color.FromArgb("#EDF4F0"),
+                    TextColor = Color.FromArgb("#173F3A")
+                };
+                button.Clicked += OnPlayerModeClicked;
+                buttons[modeIndex] = button;
+                row.Add(button, modeIndex + 1, 0);
+            }
+            playerModeButtons[index] = buttons;
+            PlayerSettingsContainer.Children.Add(row);
+        }
+    }
+
+    private void RefreshSettingsUi()
+    {
+        if (playerModeButtons == null)
+            return;
+        var inGame = !choosingPlayerCount;
+        for (var index = 0; index < players.Count; index++)
+        {
+            var player = players[index];
+            playerModeLabels[index].Text = inGame && player.IsEliminated
+                ? $"{player.Icon} 已出局"
+                : $"{player.Icon} 玩家{index + 1}";
+            for (var modeIndex = 0; modeIndex < 4; modeIndex++)
+            {
+                var mode = (PlayerControl)modeIndex;
+                var button = playerModeButtons[index][modeIndex];
+                var selected = player.Control == mode;
+                var enabled = !inGame || (!player.IsEliminated && mode != PlayerControl.Inactive);
+                button.IsEnabled = enabled;
+                button.Opacity = enabled ? 1 : 0.45;
+                button.BackgroundColor = Color.FromArgb(selected ? "#207C5E" : "#EDF4F0");
+                button.TextColor = Color.FromArgb(selected ? "#FFFFFF" : "#173F3A");
+                button.BorderColor = Color.FromArgb(selected ? "#145C46" : "#B9CFCA");
+            }
+        }
+        StartingCashSection.IsVisible = !inGame;
+        CashMinusButton.IsVisible = !inGame;
+        CashPlusButton.IsVisible = !inGame;
+        UpdateSpeedUi();
+        UpdateAudioUi();
+    }
+
+    private void UpdateSpeedUi()
+    {
+        isSyncingSpeed = true;
+        if (Math.Abs(SpeedSlider.Value - (int)gameSpeed) > 0.001)
+            SpeedSlider.Value = (int)gameSpeed;
+        isSyncingSpeed = false;
+        var labels = new[] { SpeedLabel0, SpeedLabel1, SpeedLabel2, SpeedLabel3 };
+        for (var index = 0; index < labels.Length; index++)
+        {
+            var selected = (int)gameSpeed == index;
+            labels[index].TextColor = Color.FromArgb(selected ? "#207C5E" : "#7A9A93");
+            labels[index].FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
+        }
+        SpeedHintLabel.Text = $"当前：{SpeedNames[(int)gameSpeed]}，经过起点获得 {GameEngine.GetStartBonus(gameSpeed)} 金币。";
+    }
+
+    private void UpdateAudioUi()
+    {
+        FormatToggleButton(MusicToggleButton, "音乐", GameAudio.MusicEnabled);
+        FormatToggleButton(SfxToggleButton, "音效", GameAudio.SoundEnabled);
+        FormatToggleButton(VibrateToggleButton, "震动", GameAudio.VibrationEnabled);
+    }
+
+    private static void FormatToggleButton(Button button, string label, bool enabled)
+    {
+        button.Text = $"{label}：{(enabled ? "开" : "关")}";
+        button.BackgroundColor = Color.FromArgb(enabled ? "#207C5E" : "#EDF4F0");
+        button.TextColor = Color.FromArgb(enabled ? "#FFFFFF" : "#173F3A");
+        button.BorderColor = Color.FromArgb(enabled ? "#145C46" : "#B9CFCA");
+    }
+
+    private void OnSpeedSliderChanged(object? sender, ValueChangedEventArgs e)
+    {
+        if (isSyncingSpeed || StatusLabel == null)
+            return;
+        var snapped = Math.Clamp((int)Math.Round(e.NewValue), 0, 3);
+        if (Math.Abs(SpeedSlider.Value - snapped) > 0.001)
+        {
+            isSyncingSpeed = true;
+            SpeedSlider.Value = snapped;
+            isSyncingSpeed = false;
+        }
+        var speed = (GameSpeed)snapped;
+        if (speed == gameSpeed)
+            return;
+        gameSpeed = speed;
+        engine.Speed = speed;
+        UpdateSpeedUi();
+        PersistSettings();
+        if (!choosingPlayerCount)
+            StatusLabel.Text = $"游戏节奏已调整为“{GetSpeedName(gameSpeed)}”，经过起点获得 {GameEngine.GetStartBonus(gameSpeed)} 金币。";
+        else
+            StatusLabel.Text = GetPreGameStatusText();
+        RefreshGame();
+    }
+
+    private void OnMusicToggleClicked(object? sender, EventArgs e)
+    {
+        GameAudio.SetMusicEnabled(!GameAudio.MusicEnabled);
+        UpdateAudioUi();
+        PersistSettings();
+    }
+
+    private void OnSfxToggleClicked(object? sender, EventArgs e)
+    {
+        GameAudio.SetSoundEnabled(!GameAudio.SoundEnabled);
+        UpdateAudioUi();
+        PersistSettings();
+    }
+
+    private void OnVibrateToggleClicked(object? sender, EventArgs e)
+    {
+        GameAudio.SetVibrationEnabled(!GameAudio.VibrationEnabled);
+        UpdateAudioUi();
+        PersistSettings();
+    }
+
+    private void OnPlayerModeClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string parameter })
+            return;
+        var parts = parameter.Split(':');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var index) || !int.TryParse(parts[1], out var modeValue))
+            return;
+        if (index < 0 || index >= players.Count || modeValue < 0 || modeValue > 3)
+            return;
+        var mode = (PlayerControl)modeValue;
+        var player = players[index];
+        if (choosingPlayerCount)
+        {
+            if (mode == PlayerControl.Inactive && player.Control != PlayerControl.Inactive &&
+                players.Count(candidate => candidate.Control != PlayerControl.Inactive) <= 2)
+            {
+                SettingsHintLabel.Text = "至少需要 2 位玩家参与。";
+                return;
+            }
+            player.Control = mode;
+        }
+        else
+        {
+            if (player.IsEliminated)
+                return;
+            if (mode == PlayerControl.Inactive)
+            {
+                SettingsHintLabel.Text = "游戏进行中不能把玩家改为不参与。";
+                return;
+            }
+            if (player.Control == PlayerControl.Inactive)
+                return;
+            player.Control = mode;
+        }
+        SettingsHintLabel.Text = string.Empty;
+        PersistSettings();
+        RefreshSettingsUi();
+        if (choosingPlayerCount)
+        {
+            StatusLabel.Text = GetPreGameStatusText();
+            RefreshGame();
+        }
+        else
+        {
+            RefreshGame();
+            ScheduleAutomation();
+        }
+    }
 
     private void InitializeRemoteNavigation()
     {
@@ -134,6 +464,8 @@ public partial class MainPage : ContentPage
             [StartGameButton] = OnStartGameClicked,
             [SettingsButton] = OnSettingsClicked,
             [InstructionsButton] = OnInstructionsClicked,
+            [LogButton] = OnLogClicked,
+            [CloseLogButton] = OnCloseLogClicked,
             [RollButton] = OnRollClicked,
             [StopRollButton] = OnStopRollClicked,
             [UseCardsButton] = OnUseCardsClicked,
@@ -147,25 +479,33 @@ public partial class MainPage : ContentPage
             [RobCardButton] = OnRobCardClicked,
             [BackFromCardsButton] = OnBackFromCardsClicked,
             [RestartButton] = OnRestartClicked,
-            [Player1ToggleButton] = OnPlayerToggleClicked,
-            [Player2ToggleButton] = OnPlayerToggleClicked,
-            [Player3ToggleButton] = OnPlayerToggleClicked,
-            [Player4ToggleButton] = OnPlayerToggleClicked,
             [CashMinusButton] = OnCashMinusClicked,
             [CashPlusButton] = OnCashPlusClicked,
             [SaveSettingsButton] = OnSaveSettingsClicked,
             [CloseInstructionsButton] = OnCloseInstructionsClicked,
             [CancelRestartButton] = OnCancelRestartClicked,
             [ConfirmRestartButton] = OnConfirmRestartClicked,
+            [MusicToggleButton] = OnMusicToggleClicked,
+            [SfxToggleButton] = OnSfxToggleClicked,
+            [VibrateToggleButton] = OnVibrateToggleClicked,
         };
+        foreach (var button in playerModeButtons.SelectMany(row => row))
+            remoteHandlers[button] = OnPlayerModeClicked;
         remotePanelOrder = new[]
         {
-            StartGameButton, SettingsButton, InstructionsButton,
-            RollButton, StopRollButton, UseCardsButton, BuyButton, BuildButton, EndTurnButton,
+            StartGameButton, RollButton, StopRollButton, UseCardsButton, BuyButton, BuildButton, EndTurnButton,
             SpyCardButton, PropertyCardButton, BuildCardButton, DemolishCardButton, RobCardButton, BackFromCardsButton,
-            RestartButton
+            InstructionsButton, SettingsButton, LogButton, RestartButton
         };
-        remoteSettingsOrder = new[] { Player1ToggleButton, Player2ToggleButton, Player3ToggleButton, Player4ToggleButton, CashMinusButton, CashPlusButton, SaveSettingsButton };
+        remoteSettingsOrder = new List<Button>();
+        foreach (var button in playerModeButtons.SelectMany(row => row))
+            remoteSettingsOrder.Add(button);
+        remoteSettingsOrder.Add(MusicToggleButton);
+        remoteSettingsOrder.Add(SfxToggleButton);
+        remoteSettingsOrder.Add(VibrateToggleButton);
+        remoteSettingsOrder.Add(CashMinusButton);
+        remoteSettingsOrder.Add(CashPlusButton);
+        remoteSettingsOrder.Add(SaveSettingsButton);
         remoteCardOrder = new[] { SpyCardButton, PropertyCardButton, BuildCardButton, DemolishCardButton, RobCardButton, BackFromCardsButton };
         remoteConfirmOrder = new[] { CancelRestartButton, ConfirmRestartButton };
     }
@@ -202,6 +542,7 @@ public partial class MainPage : ContentPage
         {
             var target = remoteFocusedButton != null && buttons.Contains(remoteFocusedButton) ? remoteFocusedButton : buttons[0];
             SetRemoteFocus(target);
+            GameAudio.VibrateClick();
             if (remoteHandlers.TryGetValue(target, out var handler))
                 handler(target, EventArgs.Empty);
             return true;
@@ -229,6 +570,8 @@ public partial class MainPage : ContentPage
                 return FilterVisibleButtons(new[] { CloseInstructionsButton });
             if (SettingsPanel.IsVisible)
                 return FilterVisibleButtons(remoteSettingsOrder);
+            if (LogPanel.IsVisible)
+                return FilterVisibleButtons(new[] { CloseLogButton });
             return new List<Button>();
         }
         if (choosingCard)
@@ -274,34 +617,25 @@ public partial class MainPage : ContentPage
 
     private void AdjustStartingCash(int delta)
     {
+        if (!choosingPlayerCount)
+            return;
         var current = int.TryParse(StartingCashEntry.Text?.Trim(), out var value) ? value : startingCash;
         var next = Math.Clamp(current + delta, 1, GameEngine.MaxStartingCash);
         StartingCashEntry.Text = next.ToString();
         SettingsHintLabel.Text = string.Empty;
     }
 
-    private void RefreshSettingsUi()
-    {
-        if (playerToggleButtons == null)
-            return;
-        for (var index = 0; index < playerToggleButtons.Length; index++)
-        {
-            var selected = selectedPlayers[index];
-            var button = playerToggleButtons[index];
-            button.Text = (selected ? "✓ " : "") + $"{players[index].Name}：{players[index].Icon}";
-            button.BackgroundColor = Color.FromArgb(selected ? "#207C5E" : "#EDF4F0");
-            button.TextColor = Color.FromArgb(selected ? "#FFFFFF" : "#173F3A");
-            button.BorderColor = Color.FromArgb(selected ? "#145C46" : "#B9CFCA");
-        }
-    }
-
     private void OnInstructionsClicked(object? sender, EventArgs e)
     {
-        if (!choosingPlayerCount || isModalOpen)
+        if (isModalOpen)
             return;
+        if (isRollingDice)
+            isRollingDice = false;
         isModalOpen = true;
         InstructionsPanel.IsVisible = true;
         SettingsPanel.IsVisible = false;
+        LogPanel.IsVisible = false;
+        RestartConfirmPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
         SetRemoteFocus(CloseInstructionsButton);
@@ -315,17 +649,45 @@ public partial class MainPage : ContentPage
 
     private void OnSettingsClicked(object? sender, EventArgs e)
     {
-        if (!choosingPlayerCount || isModalOpen)
+        if (isModalOpen)
             return;
+        if (isRollingDice)
+            isRollingDice = false;
         isModalOpen = true;
         SettingsHintLabel.Text = string.Empty;
         StartingCashEntry.Text = startingCash.ToString();
         RefreshSettingsUi();
         SettingsPanel.IsVisible = true;
         InstructionsPanel.IsVisible = false;
+        LogPanel.IsVisible = false;
+        RestartConfirmPanel.IsVisible = false;
         ModalLayer.IsVisible = true;
         RightPanel.IsEnabled = false;
-        SetRemoteFocus(Player1ToggleButton);
+        var firstEnabled = playerModeButtons.SelectMany(row => row).FirstOrDefault(button => button.IsEnabled);
+        SetRemoteFocus(firstEnabled);
+    }
+
+    private void OnLogClicked(object? sender, EventArgs e)
+    {
+        if (isModalOpen)
+            return;
+        if (isRollingDice)
+            isRollingDice = false;
+        isModalOpen = true;
+        LogPanel.IsVisible = true;
+        InstructionsPanel.IsVisible = false;
+        SettingsPanel.IsVisible = false;
+        RestartConfirmPanel.IsVisible = false;
+        ModalLayer.IsVisible = true;
+        RightPanel.IsEnabled = false;
+        RefreshLogText();
+        SetRemoteFocus(CloseLogButton);
+    }
+
+    private void OnCloseLogClicked(object? sender, EventArgs e)
+    {
+        CloseModal();
+        SetRemoteFocus(LogButton.IsVisible ? LogButton : null);
     }
 
     private void CloseModal()
@@ -334,55 +696,71 @@ public partial class MainPage : ContentPage
         ModalLayer.IsVisible = false;
         InstructionsPanel.IsVisible = false;
         SettingsPanel.IsVisible = false;
+        LogPanel.IsVisible = false;
         RestartConfirmPanel.IsVisible = false;
         RightPanel.IsEnabled = true;
         SetRemoteFocus(null);
-    }
-
-    private void OnPlayerToggleClicked(object? sender, EventArgs e)
-    {
-        if (sender is not Button { CommandParameter: string value } || !int.TryParse(value, out var index) || index < 0 || index >= selectedPlayers.Length)
-            return;
-        if (selectedPlayers[index] && selectedPlayers.Count(selected => selected) <= 2)
-        {
-            SettingsHintLabel.Text = "至少需要选择 2 位玩家。";
-            return;
-        }
-        selectedPlayers[index] = !selectedPlayers[index];
-        SettingsHintLabel.Text = string.Empty;
-        RefreshSettingsUi();
-        StatusLabel.Text = GetPreGameStatusText();
-        RefreshGame();
+        ScheduleAutomation();
     }
 
     private void OnSaveSettingsClicked(object? sender, EventArgs e)
     {
-        if (!int.TryParse(StartingCashEntry.Text?.Trim(), out var cash) || cash <= 0 || cash > GameEngine.MaxStartingCash)
+        if (choosingPlayerCount)
         {
-            SettingsHintLabel.Text = "请输入 1 ~ 1000000 之间的整数金币数。";
-            return;
+            if (!int.TryParse(StartingCashEntry.Text?.Trim(), out var cash) || cash <= 0 || cash > GameEngine.MaxStartingCash)
+            {
+                SettingsHintLabel.Text = "请输入 1 ~ 1000000 之间的整数金币数。";
+                return;
+            }
+            startingCash = cash;
         }
-        startingCash = cash;
+        PersistSettings();
         CloseModal();
-        StatusLabel.Text = GetPreGameStatusText();
-        RefreshGame();
-        SetRemoteFocus(StartGameButton.IsVisible ? StartGameButton : null);
+        if (choosingPlayerCount)
+        {
+            StatusLabel.Text = GetPreGameStatusText();
+            RefreshGame();
+            SetRemoteFocus(StartGameButton.IsVisible ? StartGameButton : null);
+        }
+        else
+        {
+            SetRemoteFocus(RollButton.IsVisible ? RollButton : (EndTurnButton.IsVisible ? EndTurnButton : null));
+        }
     }
 
     private void OnStartGameClicked(object? sender, EventArgs e)
     {
         if (isModalOpen || !choosingPlayerCount)
             return;
-        if (selectedPlayers.Count(selected => selected) < 2)
+        if (players.Count(player => player.Control != PlayerControl.Inactive) < 2)
         {
             StatusLabel.Text = "至少需要选择 2 位玩家。";
             return;
         }
-        currentPlayer = engine.StartGame(selectedPlayers, startingCash);
-        awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = false; rolledThisTurn = false; gameOver = false; isTurnBusy = false; isRollingDice = false;
-        StatusLabel.Text = $"新的一局开始，{players[currentPlayer].Name} 先行动。";
+        gameSession++;
+        automationGeneration++;
+        engine.Speed = gameSpeed;
+        currentPlayer = engine.StartGame(startingCash);
+        awaitingDecision = false;
+        awaitingConstruction = false;
+        choosingCard = false;
+        choosingPlayerCount = false;
+        rolledThisTurn = false;
+        gameOver = false;
+        isTurnBusy = false;
+        isRollingDice = false;
+        gameRecorded = false;
+        gameStartedAt = DateTime.Now;
+        initialParticipantCount = players.Count(player => !player.IsEliminated);
+        turnNumber = 1;
+        gameLog.Clear();
+        var starter = players[currentPlayer];
+        StatusLabel.Text = $"新的一局开始，{starter.Name} 先行动。";
+        AddLog(StatusLabel.Text);
         RefreshGame();
         SetRemoteFocus(RollButton.IsVisible ? RollButton : null);
+        SaveGame();
+        ScheduleAutomation();
     }
 
     private void ApplyTokenBlink()
@@ -616,6 +994,13 @@ public partial class MainPage : ContentPage
 
     private async void OnRollClicked(object? sender, EventArgs e)
     {
+        if (isModalOpen)
+            return;
+        await RollAsync(autoStop: false);
+    }
+
+    private async Task RollAsync(bool autoStop)
+    {
         if (isTurnBusy || isRollingDice || rolledThisTurn || gameOver || choosingPlayerCount)
             return;
 
@@ -633,8 +1018,14 @@ public partial class MainPage : ContentPage
         RefreshGame();
         SetRemoteFocus(StopRollButton.IsVisible ? StopRollButton : null);
 
+        var ticks = 0;
         while (isRollingDice)
         {
+            if (session != gameSession)
+            {
+                isRollingDice = false;
+                return;
+            }
             // 每次随机跳到与上一跳不同的点数，避免看起来按顺序或原地不动
             diceFace = (diceFace - 1 + random.Next(1, 6)) % 6 + 1;
             SetDiceFace(diceFace);
@@ -643,8 +1034,20 @@ public partial class MainPage : ContentPage
             StatusLabel.Text = "骰子转动中……（点击“停”确定点数）";
             await Task.Delay(95);
             if (session != gameSession)
+            {
+                isRollingDice = false;
                 return;
+            }
+            ticks++;
+            if (autoStop && ticks >= 9)
+            {
+                isRollingDice = false;
+                break;
+            }
         }
+
+        if (session != gameSession)
+            return;
 
         var roll = diceFace;
         var player = players[currentPlayer];
@@ -664,8 +1067,10 @@ public partial class MainPage : ContentPage
 
         var landingOutcome = engine.ResolveLanding(player, $"掷出 {roll}，", passedStart, passedSpy);
         StatusLabel.Text = landingOutcome.Message;
+        AddLog(landingOutcome.Message);
         if (landingOutcome.MoneyChanges.Count > 0)
             ShowMoneyChanges(landingOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
+        PlayLandingSound(spaces[player.Position].Type, passedStart);
         var chanceStation = landingOutcome.StationToVisit;
         if (chanceStation != null)
         {
@@ -674,7 +1079,7 @@ public partial class MainPage : ContentPage
             if (session != gameSession)
                 return;
 
-            var chanceMessage = StatusLabel.Text;
+            var chanceMessage = landingOutcome.Message;
             var stationPosition = spaces.FindIndex(candidate => candidate.Name == chanceStation);
             var stepsToStation = (stationPosition - player.Position + spaces.Count) % spaces.Count;
             var (chancePassedStart, chancePassedSpy) = await MovePlayerStepsAsync(player, stepsToStation, 150, session, $"机会前往 {chanceStation}");
@@ -685,15 +1090,49 @@ public partial class MainPage : ContentPage
             if (stationOutcome.MoneyChanges.Count > 0)
                 ShowMoneyChanges(stationOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
             StatusLabel.Text = $"{chanceMessage}\n{stationOutcome.Message}";
+            AddLog(stationOutcome.Message);
+            if (chancePassedStart)
+                GameAudio.Play(GameSound.Coin);
         }
 
         ApplyEliminations();
         var landedSpace = spaces[player.Position];
         awaitingDecision = !player.IsEliminated && !player.IsSpy && landedSpace.Type == SpaceType.Property && landedSpace.Owner == -1;
-        awaitingConstruction = !player.IsEliminated && !player.IsSpy && landedSpace.Owner == currentPlayer && GameEngine.CanConstructOn(landedSpace) && player.Cash >= 500;
+        awaitingConstruction = !player.IsEliminated && !player.IsSpy && landedSpace.Owner == currentPlayer && GameEngine.CanConstructOn(landedSpace) && player.Cash >= GameEngine.BuildCost;
         isTurnBusy = false;
         RefreshGame();
         SetRemoteFocus(BuyButton.IsVisible ? BuyButton : (BuildButton.IsVisible ? BuildButton : (EndTurnButton.IsVisible ? EndTurnButton : null)));
+        SaveGame();
+        ScheduleAutomation();
+    }
+
+    private static void PlayLandingSound(SpaceType type, bool passedStart)
+    {
+        switch (type)
+        {
+            case SpaceType.Chance:
+                GameAudio.Play(GameSound.Chance);
+                break;
+            case SpaceType.Tax:
+                GameAudio.Play(GameSound.Tax);
+                break;
+            case SpaceType.Jail:
+                GameAudio.Play(GameSound.Jail);
+                break;
+            case SpaceType.Rest:
+                GameAudio.Play(GameSound.Rest);
+                break;
+            case SpaceType.Spy:
+                GameAudio.Play(GameSound.Spy);
+                break;
+            case SpaceType.Start:
+                GameAudio.Play(GameSound.Coin);
+                break;
+            default:
+                if (passedStart)
+                    GameAudio.Play(GameSound.Coin);
+                break;
+        }
     }
 
     private void OnStopRollClicked(object? sender, EventArgs e)
@@ -719,7 +1158,7 @@ public partial class MainPage : ContentPage
             dicePips[i].IsVisible = activePips.Contains(i);
     }
 
-    private async Task<(bool PassedStart, bool PassedSpy)> MovePlayerStepsAsync(Player player, int steps, int stepDelayMs, int session, string? stepCaption = null)
+    private async Task<(bool PassedStart, bool PassedSpy)> MovePlayerStepsAsync(Player player, int steps, int delayMs, int session, string? stepCaption = null)
     {
         var passedStart = false;
         var passedSpy = false;
@@ -734,11 +1173,12 @@ public partial class MainPage : ContentPage
                 passedSpy = true;
             foreach (var change in stepOutcome.MoneyChanges)
                 ShowMoneyChanges((change.Player, change.Amount));
+            GameAudio.Play(GameSound.Step);
             StatusLabel.Text = stepCaption != null
                 ? $"{stepCaption}（{step}/{steps}）"
                 : $"{player.Name} 前进中（{step}/{steps}）……";
             RefreshGame();
-            await Task.Delay(stepDelayMs);
+            await Task.Delay(delayMs);
             if (session != gameSession)
                 return (false, false);
         }
@@ -749,46 +1189,104 @@ public partial class MainPage : ContentPage
     private void ApplyEliminations()
     {
         foreach (var eliminatedPlayer in engine.ApplyEliminations())
-            StatusLabel.Text += $" {eliminatedPlayer.Name} 的金币不足，退出游戏。";
-        if (ActivePlayerCount == 1)
+        {
+            var eliminationMessage = $"{eliminatedPlayer.Name} 的金币不足，退出游戏。";
+            StatusLabel.Text += $" {eliminationMessage}";
+            AddLog(eliminationMessage);
+        }
+        if (!gameOver && ActivePlayerCount == 1)
         {
             gameOver = true;
             currentPlayer = players.FindIndex(candidate => !candidate.IsEliminated);
-            StatusLabel.Text += $" {players[currentPlayer].Name} 获胜！";
+            var winMessage = $"{players[currentPlayer].Name} 获胜！";
+            StatusLabel.Text += $" {winMessage}";
+            AddLog(winMessage);
+            RecordGameResult();
+            DeleteSave();
         }
+    }
+
+    private void RecordGameResult()
+    {
+        if (gameRecorded || !gameOver)
+            return;
+        gameRecorded = true;
+        var record = new GameRecord
+        {
+            EndedAt = DateTime.Now,
+            WinnerIndex = currentPlayer,
+            PlayerCount = Math.Max(2, initialParticipantCount),
+            Rounds = turnNumber,
+            DurationSeconds = Math.Max(1, (int)(DateTime.Now - gameStartedAt).TotalSeconds)
+        };
+        gameRecords.Add(record);
+        if (gameRecords.Count > 100)
+            gameRecords.RemoveRange(0, gameRecords.Count - 100);
+        try
+        {
+            GameRecordStore.Append(recordsPath, record);
+        }
+        catch
+        {
+            // 战绩写入失败不影响游戏
+        }
+        GameAudio.Play(GameSound.Win);
     }
 
     private void OnBuyClicked(object? sender, EventArgs e)
     {
-        var player = players[currentPlayer];
+        if (isTurnBusy || isRollingDice || choosingCard || !awaitingDecision)
+            return;
+        BuyCurrentProperty(players[currentPlayer]);
+    }
+
+    private bool BuyCurrentProperty(Player player)
+    {
         var space = spaces[player.Position];
         if (!engine.BuyProperty(player, space))
-            return;
+            return false;
         ShowMoneyChanges((player, -space.Price));
         StatusLabel.Text = $"{player.Name} 以 {space.Price} 金币买下了 {space.Name}。";
+        AddLog(StatusLabel.Text);
+        GameAudio.Play(GameSound.Buy);
         awaitingDecision = false;
         RefreshGame();
         SetRemoteFocus(EndTurnButton.IsVisible ? EndTurnButton : null);
+        SaveGame();
+        ScheduleAutomation();
+        return true;
     }
 
     private void OnBuildClicked(object? sender, EventArgs e)
     {
-        var player = players[currentPlayer];
+        if (isTurnBusy || isRollingDice || choosingCard || !awaitingConstruction)
+            return;
+        BuildCurrentHouse(players[currentPlayer]);
+    }
+
+    private bool BuildCurrentHouse(Player player)
+    {
         var space = spaces[player.Position];
         if (!engine.BuildHouse(player, space))
-            return;
-        ShowMoneyChanges((player, -500));
-
+            return false;
+        ShowMoneyChanges((player, -GameEngine.BuildCost));
         StatusLabel.Text = space.HasHotel
-            ? $"{player.Name} 花费 500 金币，将 {space.Name} 升级为酒店。"
-            : $"{player.Name} 花费 500 金币，在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
+            ? $"{player.Name} 花费 {GameEngine.BuildCost} 金币，将 {space.Name} 升级为酒店。"
+            : $"{player.Name} 花费 {GameEngine.BuildCost} 金币，在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
+        AddLog(StatusLabel.Text);
+        GameAudio.Play(GameSound.Build);
         awaitingConstruction = false;
         RefreshGame();
         SetRemoteFocus(EndTurnButton.IsVisible ? EndTurnButton : null);
+        SaveGame();
+        ScheduleAutomation();
+        return true;
     }
 
     private void OnUseCardsClicked(object? sender, EventArgs e)
     {
+        if (isTurnBusy || isRollingDice || rolledThisTurn || choosingCard)
+            return;
         choosingCard = true;
         RefreshGame();
         SetRemoteFocus(GetRemoteButtons().FirstOrDefault());
@@ -801,58 +1299,72 @@ public partial class MainPage : ContentPage
         SetRemoteFocus(UseCardsButton.IsVisible ? UseCardsButton : (RollButton.IsVisible ? RollButton : null));
     }
 
-    private void OnSpyCardClicked(object? sender, EventArgs e)
+    private void OnSpyCardClicked(object? sender, EventArgs e) => UseSpyCard(players[currentPlayer]);
+
+    private bool UseSpyCard(Player player)
     {
-        var player = players[currentPlayer];
+        if (!player.HasCard(CardType.Spy))
+            return false;
         player.IsSpy = !player.IsSpy;
         UseCard(player, CardType.Spy, player.IsSpy
             ? $"{player.Name} 使用间谍卡，立即成为间谍。"
-            : $"{player.Name} 使用间谍卡，立即结束间谍身份。"
-        );
+            : $"{player.Name} 使用间谍卡，立即结束间谍身份。");
+        return true;
     }
 
-    private void OnPropertyCardClicked(object? sender, EventArgs e)
+    private void OnPropertyCardClicked(object? sender, EventArgs e) => UsePropertyCardOnCurrent(players[currentPlayer]);
+
+    private bool UsePropertyCardOnCurrent(Player player)
     {
-        var player = players[currentPlayer];
         var space = spaces[player.Position];
         var (success, seller, purchasePrice) = engine.UsePropertyCard(player, space);
         if (!success || seller == null)
-            return;
+            return false;
         ShowMoneyChanges((seller, purchasePrice), (player, -purchasePrice));
-        UseCard(player, CardType.Property, $"{player.Name} 使用购地卡，支付 {purchasePrice} 金币给 {seller.Name} 买下了 {space.Name}。 ");
+        UseCard(player, CardType.Property, $"{player.Name} 使用购地卡，支付 {purchasePrice} 金币给 {seller.Name} 买下了 {space.Name}。");
+        return true;
     }
 
-    private void OnBuildCardClicked(object? sender, EventArgs e)
-    {
-        var player = players[currentPlayer];
-        var space = spaces[player.Position];
-        if (!GameEngine.ApplyBuildCard(space))
-            return;
+    private void OnBuildCardClicked(object? sender, EventArgs e) => UseBuildCardOnCurrent(players[currentPlayer]);
 
+    private bool UseBuildCardOnCurrent(Player player)
+    {
+        var space = spaces[player.Position];
+        if (!player.HasCard(CardType.Build) || !GameEngine.ApplyBuildCard(space))
+            return false;
         var result = space.HasHotel ? $"将 {space.Name} 升级为酒店。" : $"在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
         UseCard(player, CardType.Build, $"{player.Name} 使用建房卡，{result}");
+        return true;
     }
 
-    private void OnDemolishCardClicked(object? sender, EventArgs e)
+    private void OnDemolishCardClicked(object? sender, EventArgs e) => UseDemolishCardOnCurrent(players[currentPlayer]);
+
+    private bool UseDemolishCardOnCurrent(Player player)
     {
-        var player = players[currentPlayer];
         var space = spaces[player.Position];
+        if (!player.HasCard(CardType.Demolish))
+            return false;
         var wasHotel = space.HasHotel;
         if (!GameEngine.ApplyDemolishCard(space))
-            return;
+            return false;
         UseCard(player, CardType.Demolish, wasHotel
-            ? $"{player.Name} 使用拆房卡，将 {space.Name} 的酒店降级为 4 栋房屋。 "
-            : $"{player.Name} 使用拆房卡，拆除了 {space.Name} 的一栋房屋。 ");
+            ? $"{player.Name} 使用拆房卡，将 {space.Name} 的酒店降级为 4 栋房屋。"
+            : $"{player.Name} 使用拆房卡，拆除了 {space.Name} 的一栋房屋。");
+        return true;
     }
 
-    private void OnRobCardClicked(object? sender, EventArgs e)
+    private void OnRobCardClicked(object? sender, EventArgs e) => UseRobCardOnCurrent(players[currentPlayer]);
+
+    private bool UseRobCardOnCurrent(Player player)
     {
-        var player = players[currentPlayer];
+        if (!player.HasCard(CardType.Rob))
+            return false;
         var (success, victim, stolenCash) = engine.UseRobCard(player);
         if (!success || victim == null)
-            return;
+            return false;
         ShowMoneyChanges((player, stolenCash), (victim, -stolenCash));
-        UseCard(player, CardType.Rob, $"{player.Name} 使用抢钱卡，从金币最多的 {victim.Name} 手中抢走了 {stolenCash} 金币。 ");
+        UseCard(player, CardType.Rob, $"{player.Name} 使用抢钱卡，从金币最多的 {victim.Name} 手中抢走了 {stolenCash} 金币。");
+        return true;
     }
 
     private void UseCard(Player player, CardType cardType, string message)
@@ -860,16 +1372,31 @@ public partial class MainPage : ContentPage
         player.Cards[cardType]--;
         choosingCard = false;
         StatusLabel.Text = message.TrimEnd();
+        AddLog(StatusLabel.Text);
+        GameAudio.Play(GameSound.Card);
         RefreshGame();
         SetRemoteFocus(RollButton.IsVisible ? RollButton : (EndTurnButton.IsVisible ? EndTurnButton : null));
+        SaveGame();
+        ScheduleAutomation();
     }
 
     private void OnEndTurnClicked(object? sender, EventArgs e)
     {
-        if (isTurnBusy || isRollingDice)
+        if (isModalOpen || isTurnBusy || isRollingDice)
             return;
-        awaitingDecision = false; awaitingConstruction = false; choosingCard = false; rolledThisTurn = false;
+        EndTurnCore();
+    }
+
+    private void EndTurnCore()
+    {
+        if (isTurnBusy || isRollingDice || choosingPlayerCount || gameOver)
+            return;
+        awaitingDecision = false;
+        awaitingConstruction = false;
+        choosingCard = false;
+        rolledThisTurn = false;
         currentPlayer = engine.GetNextActivePlayer(currentPlayer);
+        turnNumber++;
         var skippedPlayers = new List<string>();
         while (players[currentPlayer].TurnsToSkip > 0)
         {
@@ -879,9 +1406,102 @@ public partial class MainPage : ContentPage
             currentPlayer = engine.GetNextActivePlayer(currentPlayer);
         }
         var skippedMessage = skippedPlayers.Count > 0 ? $"{string.Join("、", skippedPlayers)} 在坐牢，本回合停留。" : string.Empty;
+        if (skippedMessage.Length > 0)
+            AddLog(skippedMessage);
         StatusLabel.Text = $"{skippedMessage}轮到 {players[currentPlayer].Name}。掷骰子开始你的回合。";
+        AddLog($"轮到 {players[currentPlayer].Name}。");
         RefreshGame();
         SetRemoteFocus(RollButton.IsVisible ? RollButton : null);
+        SaveGame();
+        ScheduleAutomation();
+    }
+
+    private void ScheduleAutomation()
+    {
+        automationGeneration++;
+        if (choosingPlayerCount || gameOver || isModalOpen)
+            return;
+        var generation = automationGeneration;
+        var session = gameSession;
+        _ = AutomationLoopAsync(generation, session);
+    }
+
+    private async Task AutomationLoopAsync(int generation, int session)
+    {
+        while (true)
+        {
+            if (generation != automationGeneration || session != gameSession)
+                return;
+            if (choosingPlayerCount || gameOver || isModalOpen || isTurnBusy || isRollingDice || choosingCard)
+                return;
+            var player = players[currentPlayer];
+            var mode = player.Control;
+            if (mode != PlayerControl.Auto && mode != PlayerControl.SemiAuto)
+                return;
+
+            await Task.Delay(mode == PlayerControl.Auto ? 560 : 620);
+            if (generation != automationGeneration || session != gameSession)
+                return;
+            if (choosingPlayerCount || gameOver || isModalOpen || isTurnBusy || isRollingDice || choosingCard)
+                return;
+            player = players[currentPlayer];
+            mode = player.Control;
+            if (mode != PlayerControl.Auto && mode != PlayerControl.SemiAuto)
+                return;
+
+            if (!rolledThisTurn)
+            {
+                if (engine.HasUsableCard(player, spaces[player.Position]))
+                {
+                    if (mode == PlayerControl.SemiAuto)
+                        return; // 有可用卡片，等待玩家决定；也可手动点击“掷骰子”
+                    if (TryAutoUseCard(player))
+                        return; // 出牌后会重新调度自动流程
+                }
+                await RollAsync(autoStop: true);
+                return;
+            }
+
+            var space = spaces[player.Position];
+            if (mode == PlayerControl.SemiAuto)
+            {
+                var canBuy = awaitingDecision && player.Cash >= space.Price;
+                var canBuild = awaitingConstruction;
+                if (canBuy || canBuild)
+                    return;
+                EndTurnCore();
+                return;
+            }
+
+            if (awaitingDecision && player.Cash - space.Price >= 300 && BuyCurrentProperty(player))
+                return;
+            if (awaitingConstruction && player.Cash - GameEngine.BuildCost >= 300 && BuildCurrentHouse(player))
+                return;
+            EndTurnCore();
+            return;
+        }
+    }
+
+    private bool TryAutoUseCard(Player player)
+    {
+        var space = spaces[player.Position];
+        var playerIndex = players.IndexOf(player);
+        if (engine.IsRobCardUsable(player))
+            return UseRobCardOnCurrent(player);
+        if (engine.CanUsePropertyCard(player, space) && player.Cash - space.Price * 2 >= 500)
+            return UsePropertyCardOnCurrent(player);
+        if (player.HasCard(CardType.Build) && space.Owner == playerIndex && GameEngine.CanConstructOn(space))
+            return UseBuildCardOnCurrent(player);
+        if (player.HasCard(CardType.Demolish) && space.Owner >= 0 && space.Owner != playerIndex && GameEngine.CanDemolish(space))
+            return UseDemolishCardOnCurrent(player);
+        if (player.HasCard(CardType.Spy) && !player.IsSpy)
+        {
+            var opponentProperties = spaces.Count(candidate =>
+                candidate.Type == SpaceType.Property && candidate.Owner >= 0 && candidate.Owner != playerIndex);
+            if (opponentProperties >= 2 && player.Cash < 3000)
+                return UseSpyCard(player);
+        }
+        return false;
     }
 
     private void OnRestartClicked(object? sender, EventArgs e)
@@ -894,6 +1514,7 @@ public partial class MainPage : ContentPage
             RestartConfirmPanel.IsVisible = true;
             InstructionsPanel.IsVisible = false;
             SettingsPanel.IsVisible = false;
+            LogPanel.IsVisible = false;
             ModalLayer.IsVisible = true;
             RightPanel.IsEnabled = false;
             SetRemoteFocus(CancelRestartButton);
@@ -917,15 +1538,28 @@ public partial class MainPage : ContentPage
     private void PerformRestart()
     {
         gameSession++;
+        automationGeneration++;
+        DeleteSave();
         isTurnBusy = false;
         isRollingDice = false;
         StopRollButton.IsEnabled = true;
         diceBox.Rotation = 0;
         diceBox.Scale = 1;
         FloatingLayer.Children.Clear();
+        engine.Speed = gameSpeed;
         engine.ResetForLobby(startingCash);
-        currentPlayer = 0; awaitingDecision = false; awaitingConstruction = false; choosingCard = false; choosingPlayerCount = true; rolledThisTurn = false; gameOver = false;
+        currentPlayer = 0;
+        awaitingDecision = false;
+        awaitingConstruction = false;
+        choosingCard = false;
+        choosingPlayerCount = true;
+        rolledThisTurn = false;
+        gameOver = false;
+        gameRecorded = false;
+        turnNumber = 1;
+        gameLog.Clear();
         StatusLabel.Text = GetPreGameStatusText();
+        RefreshSettingsUi();
         RefreshGame();
         SetRemoteFocus(StartGameButton.IsVisible ? StartGameButton : null);
     }
@@ -940,15 +1574,26 @@ public partial class MainPage : ContentPage
         for (var index = 0; index < players.Count; index++)
         {
             scoreLabels[index].FontSize = scoreFontSize;
-            scoreLabels[index].Text = choosingPlayerCount
-                ? (selectedPlayers[index] ? $"{players[index].Icon}: {startingCash} 金币" : $"{players[index].Icon}: 未选择")
-                : (players[index].IsEliminated ? $"{players[index].Icon}: 出局" : $"{players[index].Icon}: {players[index].Cash} 金币");
+            if (choosingPlayerCount)
+            {
+                var player = players[index];
+                scoreLabels[index].Text = player.Control == PlayerControl.Inactive
+                    ? $"{player.Icon}: 不参与"
+                    : $"{player.Icon}: {startingCash} 金币";
+            }
+            else
+            {
+                scoreLabels[index].Text = players[index].IsEliminated
+                    ? $"{players[index].Icon}: 出局"
+                    : $"{players[index].Icon}: {players[index].Cash} 金币";
+            }
         }
         var currentSpace = spaces[active.Position];
         var busy = isTurnBusy || isRollingDice;
         StartGameButton.IsVisible = choosingPlayerCount;
-        SettingsButton.IsVisible = choosingPlayerCount;
-        InstructionsButton.IsVisible = choosingPlayerCount;
+        SettingsButton.IsVisible = true;
+        InstructionsButton.IsVisible = true;
+        LogButton.IsVisible = true;
         RestartButton.IsVisible = !choosingPlayerCount && !busy;
         RollButton.IsVisible = !busy && !choosingPlayerCount && !gameOver && !choosingCard && !rolledThisTurn;
         StopRollButton.IsVisible = isRollingDice;
@@ -999,7 +1644,7 @@ public partial class MainPage : ContentPage
         for (var index = 0; index < players.Count; index++)
         {
             var player = players[index];
-            var inGame = choosingPlayerCount ? selectedPlayers[index] : !player.IsEliminated;
+            var inGame = choosingPlayerCount ? player.Control != PlayerControl.Inactive : !player.IsEliminated;
             if (!inGame)
                 continue;
             var token = CreatePlayerToken(player);
@@ -1035,14 +1680,170 @@ public partial class MainPage : ContentPage
 
     private int ActivePlayerCount => engine.ActivePlayerCount;
 
+    private void AttachButtonHaptics()
+    {
+        foreach (var element in this.GetVisualTreeDescendants())
+        {
+            if (element is Button button && hapticButtons.Add(button))
+                button.Clicked += (_, _) => GameAudio.VibrateClick();
+        }
+    }
+
+    private void AddLog(string message)
+    {
+        message = message.Trim();
+        if (message.Length == 0)
+            return;
+        gameLog.Add($"第 {turnNumber} 回合 · {message}");
+        if (gameLog.Count > 300)
+            gameLog.RemoveAt(0);
+    }
+
+    private void RefreshLogText()
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("【累计战绩】");
+        if (gameRecords.Count == 0)
+        {
+            builder.AppendLine("暂无历史战绩。");
+        }
+        else
+        {
+            for (var index = 0; index < players.Count; index++)
+            {
+                var wins = gameRecords.Count(record => record.WinnerIndex == index);
+                builder.AppendLine($"{players[index].Icon} 玩家{index + 1}：{wins} 胜");
+            }
+        }
+        builder.AppendLine();
+        builder.AppendLine("【最近对局】");
+        if (gameRecords.Count == 0)
+        {
+            builder.AppendLine("暂无历史对局。");
+        }
+        else
+        {
+            foreach (var record in gameRecords.AsEnumerable().Reverse().Take(12))
+            {
+                var winnerIcon = record.WinnerIndex >= 0 && record.WinnerIndex < players.Count
+                    ? players[record.WinnerIndex].Icon
+                    : "?";
+                builder.AppendLine($"{record.EndedAt:MM-dd HH:mm} · {winnerIcon} 玩家{record.WinnerIndex + 1} 获胜 · {record.PlayerCount} 人 · {record.Rounds} 回合 · {FormatDuration(record.DurationSeconds)}");
+            }
+        }
+        builder.AppendLine();
+        builder.AppendLine("【本局日志】");
+        if (gameLog.Count == 0)
+            builder.AppendLine("暂无记录。");
+        else
+            foreach (var entry in gameLog.AsEnumerable().Reverse().Take(150))
+                builder.AppendLine(entry);
+        LogLabel.Text = builder.ToString();
+    }
+
+    private static string FormatDuration(int seconds)
+    {
+        if (seconds < 60)
+            return $"{seconds} 秒";
+        return $"{seconds / 60} 分 {seconds % 60} 秒";
+    }
+
+    private void SaveGame()
+    {
+        if (choosingPlayerCount || gameOver)
+        {
+            DeleteSave();
+            return;
+        }
+        if (isTurnBusy || isRollingDice)
+            return;
+        try
+        {
+            GameSnapshotStore.Save(savePath, engine, currentPlayer, rolledThisTurn, awaitingDecision, awaitingConstruction, turnNumber);
+        }
+        catch
+        {
+            // 存档失败不影响游戏
+        }
+    }
+
+    private void DeleteSave()
+    {
+        try
+        {
+            if (File.Exists(savePath))
+                File.Delete(savePath);
+        }
+        catch
+        {
+            // 忽略删除失败
+        }
+    }
+
+    private bool TryRestoreSavedGame()
+    {
+        var snapshot = GameSnapshotStore.Load(savePath);
+        if (snapshot == null)
+            return false;
+        if (snapshot.Players.Count != players.Count || snapshot.Spaces.Count != spaces.Count ||
+            snapshot.CurrentPlayer < 0 || snapshot.CurrentPlayer >= players.Count)
+        {
+            DeleteSave();
+            return false;
+        }
+        if (snapshot.Players[snapshot.CurrentPlayer].IsEliminated ||
+            snapshot.Players.Count(player => !player.IsEliminated) < 2)
+        {
+            DeleteSave();
+            return false;
+        }
+        if (!GameSnapshotStore.Apply(snapshot, engine))
+        {
+            DeleteSave();
+            return false;
+        }
+
+        gameSpeed = engine.Speed;
+        currentPlayer = snapshot.CurrentPlayer;
+        turnNumber = Math.Max(1, snapshot.TurnNumber);
+        rolledThisTurn = snapshot.RolledThisTurn;
+        choosingPlayerCount = false;
+        gameOver = false;
+        isTurnBusy = false;
+        isRollingDice = false;
+        choosingCard = false;
+        awaitingDecision = false;
+        awaitingConstruction = false;
+        gameRecorded = false;
+        gameStartedAt = DateTime.Now;
+        initialParticipantCount = players.Count(player => !player.IsEliminated);
+        gameLog.Clear();
+        var active = players[currentPlayer];
+        if (rolledThisTurn)
+        {
+            var space = spaces[active.Position];
+            awaitingDecision = snapshot.AwaitingDecision && !active.IsEliminated && !active.IsSpy &&
+                space.Type == SpaceType.Property && space.Owner == -1;
+            awaitingConstruction = snapshot.AwaitingConstruction && !active.IsEliminated && !active.IsSpy &&
+                space.Owner == currentPlayer && GameEngine.CanConstructOn(space) && active.Cash >= GameEngine.BuildCost;
+        }
+        AddLog($"已恢复上次对局，轮到 {active.Name}。");
+        StatusLabel.Text = $"已恢复上次对局，轮到 {active.Name}。";
+        PersistSettings();
+        return true;
+    }
+
     private static (int Row, int Column) GetBoardPosition(int index) => index switch { <= 8 => (4, 8 - index), <= 11 => (12 - index, 0), <= 20 => (0, index - 12), _ => (index - 20, 8) };
+
     private static string GetCardButtonText(Player player, CardType cardType)
     {
         var name = GameEngine.GetCardName(cardType);
         return player.Cards.TryGetValue(cardType, out var count) && count > 1 ? $"{name} x{count}" : name;
     }
+
     private static Color GetSpaceColor(SpaceType type) => Color.FromArgb(type switch { SpaceType.Start => "#1C8C5B", SpaceType.Property => "#167C83", SpaceType.Chance => "#A55F9B", SpaceType.Tax => "#fa756e", SpaceType.Jail => "#76515D", SpaceType.Spy => "#303030", _ => "#3C6D8C" });
-    private static string GetSpaceDetail(SpaceType type) => type switch { SpaceType.Start => "经过 +2000", SpaceType.Chance => "随机事件", SpaceType.Tax => "缴纳 800", SpaceType.Jail => "停一回合", SpaceType.Spy => "间谍身份", _ => "安全地带" };
+
+    private string GetSpaceDetail(SpaceType type) => type switch { SpaceType.Start => $"经过 +{engine.StartBonus}", SpaceType.Chance => "随机事件", SpaceType.Tax => "缴纳 800", SpaceType.Jail => "停一回合", SpaceType.Spy => "间谍身份", _ => "安全地带" };
 
     private sealed class StatusTextProxy(Label label, IReadOnlyList<Player> players)
     {

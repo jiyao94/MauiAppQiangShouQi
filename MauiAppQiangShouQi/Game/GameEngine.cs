@@ -4,7 +4,6 @@ public sealed class GameEngine
 {
     public const int BoardColumns = 9;
     public const int BoardRows = 5;
-    public const int StartBonus = 2000;
     public const int BuildCost = 500;
     public const int TaxAmount = 800;
     public const int MaxStartingCash = 1_000_000;
@@ -17,6 +16,16 @@ public sealed class GameEngine
 
     public List<PlayerState> Players { get; }
     public List<BoardSpaceState> Spaces { get; }
+    public GameSpeed Speed { get; set; } = GameSpeed.Balanced;
+    public int StartBonus => GetStartBonus(Speed);
+
+    public static int GetStartBonus(GameSpeed speed) => speed switch
+    {
+        GameSpeed.UltraFast => 500,
+        GameSpeed.Fast => 1000,
+        GameSpeed.Balanced => 1500,
+        _ => 2000
+    };
 
     public GameEngine(Random? random = null)
     {
@@ -90,7 +99,7 @@ public sealed class GameEngine
             player.Cash = startingCash;
             player.TurnsToSkip = 0;
             player.IsSpy = false;
-            player.IsEliminated = false;
+            player.IsEliminated = player.Control == PlayerControl.Inactive;
             player.Cards.Clear();
         }
         foreach (var space in Spaces)
@@ -108,9 +117,17 @@ public sealed class GameEngine
         if (selectedPlayers.Count(selected => selected) < MinPlayers)
             throw new InvalidOperationException("At least 2 players are required.");
 
-        ResetForLobby(startingCash);
         for (var index = 0; index < Players.Count; index++)
-            Players[index].IsEliminated = !selectedPlayers[index];
+            Players[index].Control = selectedPlayers[index] ? PlayerControl.Manual : PlayerControl.Inactive;
+        return StartGame(startingCash);
+    }
+
+    public int StartGame(int startingCash)
+    {
+        if (Players.Count(player => player.Control != PlayerControl.Inactive) < MinPlayers)
+            throw new InvalidOperationException("At least 2 players are required.");
+
+        ResetForLobby(startingCash);
         return Players.FindIndex(player => !player.IsEliminated);
     }
 

@@ -4,6 +4,10 @@ public enum SpaceType { Start, Property, Chance, Tax, Rest, Jail, Spy }
 
 public enum CardType { Spy, Property, Build, Demolish, Rob }
 
+public enum PlayerControl { Manual = 0, SemiAuto = 1, Auto = 2, Inactive = 3 }
+
+public enum GameSpeed { UltraFast = 0, Fast = 1, Balanced = 2, Slow = 3 }
+
 public sealed class PlayerState(string name, string color, string icon, int startingCash = 8000)
 {
     public string Name { get; } = name;
@@ -15,6 +19,7 @@ public sealed class PlayerState(string name, string color, string icon, int star
     public int TurnsToSkip { get; set; }
     public bool IsSpy { get; set; }
     public bool IsEliminated { get; set; }
+    public PlayerControl Control { get; set; } = PlayerControl.Manual;
     public Dictionary<CardType, int> Cards { get; } = new();
     public int CardCount => Cards.Values.Sum();
     public bool HasCard(CardType cardType) => Cards.TryGetValue(cardType, out var count) && count > 0;

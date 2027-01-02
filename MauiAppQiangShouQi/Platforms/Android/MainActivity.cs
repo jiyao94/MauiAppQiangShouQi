@@ -2,6 +2,7 @@
 using Android.Content.PM;
 using Android.OS;
 using Android.Views;
+using MauiAppQiangShouQi.Services;
 
 namespace MauiAppQiangShouQi
 {
@@ -15,6 +16,19 @@ namespace MauiAppQiangShouQi
         {
             MainPage.IsTvDevice = PackageManager?.HasSystemFeature("android.software.leanback") == true;
             base.OnCreate(savedInstanceState);
+        }
+
+        protected override void OnPause()
+        {
+            MainPage.Current?.SaveForBackground();
+            GameAudio.PauseForBackground();
+            base.OnPause();
+        }
+
+        protected override void OnResume()
+        {
+            base.OnResume();
+            GameAudio.ResumeForBackground();
         }
 
         public override bool DispatchKeyEvent(KeyEvent? e)
