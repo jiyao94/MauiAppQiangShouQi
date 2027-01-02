@@ -69,7 +69,7 @@ public partial class MainPage : ContentPage
     private GameSpeed gameSpeed = GameSpeed.Balanced;
     private Button[][] playerModeButtons = null!;
     private Label[] playerModeLabels = null!;
-    private bool isSyncingSpeed;
+    private double speedPanStartIndex;
     private string savePath = string.Empty;
     private string recordsPath = string.Empty;
     private readonly List<string> gameLog = new();
@@ -112,43 +112,90 @@ public partial class MainPage : ContentPage
         InitializeRemoteNavigation();
         InstructionsLabel.Text = """
             游戏目标
-            • 2~4 位玩家轮流掷骰子，每人初始金币可在“游戏设置”中调整（默认 8000）。
-            • 金币小于 0 时破产出局，最后剩下的玩家获胜；金币恰好为 0 不会出局，仍可进行不花钱的操作。
-            • 游戏说明、游戏设置、战绩与日志在右侧菜单靠下的位置，游戏中也可随时打开。
-            • 对局会自动保存，退出应用后再次打开可继续上一局。
+            • 2~4 位玩家轮流掷骰子，每人初始金币可在“游戏设置”中调整（默认 8000，范围 1~1000000，仅开局前可改）。
+            • 金币小于 0 即破产出局；金币恰好为 0 不会立刻出局，仍能做不花钱的操作，但若停在他人地产或城市税格，会因付不起而变成负数并出局。
+            • 最后剩下的玩家获胜。对局每回合自动保存，退出应用后再次打开可继续上一局。
+            • 游戏说明、游戏设置、战绩与日志在右侧菜单靠下的位置，游戏中可随时打开。
 
-            玩家模式（游戏设置中可随时调整）
+            玩家模式（游戏设置中可随时调整；开局后不能改为“不参与”）
             • 手动：所有操作由玩家自己完成。
-            • 半自动：自动摇骰子；没有购地/建房或可用卡片选项时自动结束回合，有选择时等待玩家决定。
-            • 全自动：电脑 AI 自动完成摇骰、买地、建房、使用卡片和结束回合。
-            • 不参与：该玩家不出现在对局中。游戏开始后不能再改为不参与，初始金币也只能在开局前调整。
+            • 半自动：自动摇骰子；当有可用卡片、或停在无主地产且金币够买、或可建房时停下来等你决定，否则自动结束回合。
+            • 全自动：电脑 AI 自动完成摇骰、买地、建房、使用卡片和结束回合；买地/建房后至少保留 300 金币才会出手。
+            • 不参与：该玩家不参与本局，不占回合。
 
-            行棋与起点
-            • 点击“掷骰子”后点数滚动，点击“停！”锁定点数，棋子逐格前进。
-            • 经过或停在起点格可获得当前节奏对应的金币：超快 500、快 1000、平衡 1500、慢 2000（默认平衡 1500）；经过间谍格（未停在间谍格）会解除间谍身份。
+            行棋、起点与节奏
+            • 点击“掷骰子”后点数滚动，点击“停！”锁定点数（全自动会自动停下），棋子每次掷出 1~6 点并逐格前进。
+            • 经过或停在起点可获得当前节奏对应的金币：超快 500、快 1000、平衡 1500、慢 2000（默认平衡 1500）。
+            • 节奏只影响经过起点的奖励；在“游戏设置”里点选或拖动圆点即可调整，对局中立即生效。
+            • 坐牢格：下一回合停留一次，不叠加。
+            • 公园格：安全休息，无效果。
 
-            地产与租金
-            • 停在无主地产可以购买；停在他人地产需支付租金；停在自有地产可以花 500 金币建房（最多 4 栋房屋，再建一次升级酒店）。
-            • 地产有主后，外圈地块与对应内圈格会用亮粉色描边配对标记，内圈颜色代表所属玩家。
-            • 向其他玩家付款时若现金不足，会交出全部剩余金币并破产出局（例如有 200 却要付 500，对方只收到 200）。
-            • 淘汰玩家的地产会变为无主，但房屋/酒店保留，其他玩家可以购买。
+            地产与租金（详细规则）
+            • 停在无主地产可按标价买下；停在他人地产要付租金；停在自有地产可花 500 金币建房：最多 4 栋房屋，再花 500 升级酒店，升级酒店后不能再建。
+            • 地产分普通地产和车站（澳门站、广州站、北京站、上海站）。车站不能建房，也不能用建房卡。
+            • 普通地产基础租金 = 地价 ÷ 4（整数除法，向下取整）；实际租金 = 基础租金 × 2^（房屋数 + 是否有酒店?1:0）。
+              倍率：无房 ×1；1 栋 ×2；2 栋 ×4；3 栋 ×8；4 栋 ×16；酒店 ×32。
+              例：澳门站地价 1000，基础租金 250；2 栋房租金 1000；酒店租金 8000。
+            • 车站基础租金 = 地价 ÷ 4（整数除法）；实际租金 = 基础租金 × 2^（同一业主拥有的车站数 − 1）。
+              即业主拥有 1/2/3/4 个车站时分别 ×1/×2/×4/×8；只数车站，与普通地产无关。
+            • 各地基础租金（无房 / 仅拥有 1 个车站时）：
+              柳岸街 600→150；桂花巷 800→200；澳门站 1000→250；晨曦街 1100→275；梧桐街 1200→300；
+              海港大道 1300→325；广州站 1500→375；星光街 1600→400；翡翠路 1800→450；湖畔路 1900→475；
+              北京站 2000→500；榕树大道 2200→550；银杏路 2400→600；锦绣路 2600→650；上海站 2800→700；云山路 3000→750。
+            • 付租规则：租金从付款方扣除全额（可能扣成负数而破产）；收款方最多收到付款方付款前拥有的金币。
+              例：有 200 金币却要付 500 租金，房东只收到 200，付款方变成 -300 并出局；有 0 金币时房东收到 0，付款方直接破产。
+            • 地产有主后，外圈地块和对应内圈格会用同一个亮粉色描边框整体圈起来，内圈颜色代表所属玩家。
+            • 玩家出局后，其名下地产变为无主，但已建的房屋/酒店保留，之后其他玩家买下仍按现有房屋计算租金。
 
             特殊格子
-            • 机会：随机获得/失去金币、获得一张卡片，或前往随机车站。前往车站时会先停在机会格显示机会结果，再逐格前往车站，途中经过起点和间谍格照常结算。
-            • 城市税：缴纳 800 金币。
+            • 城市税：扣 800 金币（可因此变成负数破产）。
             • 坐牢：下一回合停留一次。
-            • 间谍格：切换间谍身份；间谍停在他人地产时反过来向业主收取租金。
+            • 间谍格：停在上面会切换间谍身份（不是间谍→成为间谍；已是间谍→解除身份）；若只是经过而没有停在上面，且自己当时是间谍，则会解除间谍身份。
+            • 间谍的限制：不能购买地产，也不能建房；但可以使用卡片。
+            • 间谍停在他人地产时不再付租，反而向业主收租：业主被扣全额租金（可能破产），间谍收到“租金与业主现金的较小值”。
+            • 机会：概率见下方。
 
-            卡片
-            • 间谍卡：立即切换间谍身份。
-            • 购地卡：支付 2 倍地价购买所在格的他人地产。
-            • 建房卡：免费在所在格建造房屋或升级酒店。
-            • 拆房卡：拆除所在格的一栋房屋，或将酒店降级为 4 栋房屋。
-            • 抢钱卡：抢走金币最多的对手一半金币；自己金币最多（或并列最多）时不能使用。
+            机会格概率（每次停在机会格独立抽取，三个大类先抽一次）
+            • 20% 金币事件（在这 20% 内再抽一次）：
+              - 获得 100 金币：30%（总概率 6%）
+              - 花费 200 金币：20%（总 4%）
+              - 花费 300 金币：20%（总 4%）
+              - 花费 500 金币：20%（总 4%）
+              - 获得 900 金币：10%（总 2%）
+            • 50% 获得一张随机卡片：间谍卡 / 购地卡 / 建房卡 / 拆房卡 / 抢钱卡，各占 10%（总概率各 10%）。
+            • 30% 前往随机车站：澳门站 / 广州站 / 北京站 / 上海站，各占 7.5%。
+              前往车站时会先停在机会格显示结果，再逐格走到目标车站；途中经过起点照常发奖励，经过间谍格会解除间谍身份；到达车站后按正常停在车站结算（有主付租，无主可购买）。
 
-            声音、震动与记录
-            • 背景音乐、音效、震动可在“游戏设置”中分别开关；每次点击按钮会有轻微震动。
-            • 战绩与日志会记录历史胜负和本局每一步事件。
+            卡片（每回合掷骰前可用，用掉一张少一张，不消耗掷骰机会）
+            • 间谍卡：立即切换间谍身份（成为或解除），可跳过掷骰先使用。
+            • 购地卡：站在他人地产上时，支付该地地价的 2 倍给业主买下该地产（自己现金需足够）。
+            • 建房卡：在脚下可建造的地产上免费加 1 栋房屋或升级酒店（不花 500；不限于自己的地产，车站和酒店不可用）。
+            • 拆房卡：拆掉脚下地产的 1 栋房屋；若是酒店则降级为 4 栋房屋。
+            • 抢钱卡：从现金最多且比你更富的对手那里抢走其一半金币（向下取整）；当你自己现金并列最多时不能使用。
+
+            战绩与日志
+            • 累计战绩：按玩家座位（玩家1~4）统计参与对局数、胜场数和胜率。
+            • 最近对局：显示最近 12 局的时间、获胜者、人数、回合数、用时，以及该局所有参与者终局金币（负数为出局）。
+            • 本局日志：记录本局每一步事件，最多保留 300 条，界面显示最近 150 条。
+            • 只有正常分出胜负的对局才会写入战绩（只剩 1 名玩家存活）；中途点“重新开始”放弃的对局不记录。战绩最多保留最近 100 局。
+
+            声音与震动（可在“游戏设置”分别开关）
+            • 点击任意按钮会有轻微震动。
+            • 以下行为会播放音效：
+              1. 每移动一格：脚步声
+              2. 经过或停在起点；机会前往车站途中经过起点：金币声
+              3. 停在机会格：机会音效
+              4. 停在城市税：扣税音效
+              5. 停在坐牢：坐牢音效
+              6. 停在公园：休息音效
+              7. 停在他人地产结算租金（付租或间谍收租）：租金音效
+              8. 买下地产：购地音效
+              9. 建房或升级酒店（含建房卡）：建房音效
+              10. 使用其他卡片（购地卡、拆房卡、抢钱卡）：卡片音效
+              11. 成为间谍（停在间谍格或使用间谍卡）：紧张感间谍音效
+              12. 解除间谍身份（停在/经过间谍格，或用间谍卡解除）：解除间谍音效
+              13. 有人破产出局：破产音效
+              14. 决出胜者：胜利音效（若由破产触发，会在破产音效之后播放）
             """;
         var restored = TryRestoreSavedGame();
         RefreshSettingsUi();
@@ -333,18 +380,69 @@ public partial class MainPage : ContentPage
 
     private void UpdateSpeedUi()
     {
-        isSyncingSpeed = true;
-        if (Math.Abs(SpeedSlider.Value - (int)gameSpeed) > 0.001)
-            SpeedSlider.Value = (int)gameSpeed;
-        isSyncingSpeed = false;
+        var dots = new[] { SpeedDot0, SpeedDot1, SpeedDot2, SpeedDot3 };
         var labels = new[] { SpeedLabel0, SpeedLabel1, SpeedLabel2, SpeedLabel3 };
         for (var index = 0; index < labels.Length; index++)
         {
             var selected = (int)gameSpeed == index;
+            var size = selected ? 15 : 8;
+            dots[index].WidthRequest = size;
+            dots[index].HeightRequest = size;
+            dots[index].Fill = new SolidColorBrush(Color.FromArgb(selected ? "#207C5E" : "#7FA89D"));
             labels[index].TextColor = Color.FromArgb(selected ? "#207C5E" : "#7A9A93");
             labels[index].FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
         }
         SpeedHintLabel.Text = $"当前：{SpeedNames[(int)gameSpeed]}，经过起点获得 {GameEngine.GetStartBonus(gameSpeed)} 金币。";
+        UpdateSpeedTrackLine();
+    }
+
+    private void UpdateSpeedTrackLine()
+    {
+        if (SpeedSelector == null || SpeedTrackLine == null)
+            return;
+        var inset = SpeedSelector.Width > 0 ? SpeedSelector.Width / 8 : 0;
+        SpeedTrackLine.Margin = new Thickness(inset, 11, inset, 0);
+    }
+
+    private void OnSpeedSelectorSizeChanged(object? sender, EventArgs e) => UpdateSpeedTrackLine();
+
+    private void OnSpeedOptionTapped(object? sender, TappedEventArgs e)
+    {
+        var index = sender == SpeedCell0 ? 0 : sender == SpeedCell1 ? 1 : sender == SpeedCell2 ? 2 : sender == SpeedCell3 ? 3 : -1;
+        if (index >= 0)
+            SetGameSpeed((GameSpeed)index);
+    }
+
+    private void OnSpeedPanUpdated(object? sender, PanUpdatedEventArgs e)
+    {
+        if (e.StatusType == GestureStatus.Started)
+        {
+            speedPanStartIndex = (int)gameSpeed;
+            return;
+        }
+        if (e.StatusType == GestureStatus.Running && SpeedSelector.Width > 0)
+        {
+            var step = SpeedSelector.Width / 4.0;
+            if (step <= 0)
+                return;
+            var index = Math.Clamp((int)Math.Round(speedPanStartIndex + e.TotalX / step), 0, 3);
+            SetGameSpeed((GameSpeed)index);
+        }
+    }
+
+    private void SetGameSpeed(GameSpeed speed)
+    {
+        if (StatusLabel == null || speed == gameSpeed)
+            return;
+        gameSpeed = speed;
+        engine.Speed = speed;
+        UpdateSpeedUi();
+        PersistSettings();
+        if (!choosingPlayerCount)
+            StatusLabel.Text = $"游戏节奏已调整为“{GetSpeedName(gameSpeed)}”，经过起点获得 {GameEngine.GetStartBonus(gameSpeed)} 金币。";
+        else
+            StatusLabel.Text = GetPreGameStatusText();
+        RefreshGame();
     }
 
     private void UpdateAudioUi()
@@ -360,31 +458,6 @@ public partial class MainPage : ContentPage
         button.BackgroundColor = Color.FromArgb(enabled ? "#207C5E" : "#EDF4F0");
         button.TextColor = Color.FromArgb(enabled ? "#FFFFFF" : "#173F3A");
         button.BorderColor = Color.FromArgb(enabled ? "#145C46" : "#B9CFCA");
-    }
-
-    private void OnSpeedSliderChanged(object? sender, ValueChangedEventArgs e)
-    {
-        if (isSyncingSpeed || StatusLabel == null)
-            return;
-        var snapped = Math.Clamp((int)Math.Round(e.NewValue), 0, 3);
-        if (Math.Abs(SpeedSlider.Value - snapped) > 0.001)
-        {
-            isSyncingSpeed = true;
-            SpeedSlider.Value = snapped;
-            isSyncingSpeed = false;
-        }
-        var speed = (GameSpeed)snapped;
-        if (speed == gameSpeed)
-            return;
-        gameSpeed = speed;
-        engine.Speed = speed;
-        UpdateSpeedUi();
-        PersistSettings();
-        if (!choosingPlayerCount)
-            StatusLabel.Text = $"游戏节奏已调整为“{GetSpeedName(gameSpeed)}”，经过起点获得 {GameEngine.GetStartBonus(gameSpeed)} 金币。";
-        else
-            StatusLabel.Text = GetPreGameStatusText();
-        RefreshGame();
     }
 
     private void OnMusicToggleClicked(object? sender, EventArgs e)
@@ -964,6 +1037,35 @@ public partial class MainPage : ContentPage
             Grid.SetRow(tile, innerSpace.Row); Grid.SetColumn(tile, innerSpace.Column);
             BoardGrid.Add(tile);
         }
+
+        // 每对“外圈地块 + 内圈格”用一个整体描边框包起来，而不是两个分开的粉框
+        foreach (var innerSpace in innerSpaces)
+        {
+            var outerIndex = spaces.FindIndex(space => space.Name.StartsWith(innerSpace.PropertyName, StringComparison.Ordinal));
+            if (outerIndex < 0)
+                continue;
+            var outerPosition = GetBoardPosition(outerIndex);
+            var top = Math.Min(outerPosition.Row, innerSpace.Row);
+            var left = Math.Min(outerPosition.Column, innerSpace.Column);
+            var bottom = Math.Max(outerPosition.Row, innerSpace.Row);
+            var right = Math.Max(outerPosition.Column, innerSpace.Column);
+            var frame = new Border
+            {
+                BackgroundColor = Colors.Transparent,
+                Stroke = Colors.Transparent,
+                StrokeThickness = 0,
+                StrokeShape = new RoundRectangle { CornerRadius = 5 },
+                InputTransparent = true,
+                IsVisible = false,
+                ZIndex = 5
+            };
+            Grid.SetRow(frame, top);
+            Grid.SetColumn(frame, left);
+            Grid.SetRowSpan(frame, bottom - top + 1);
+            Grid.SetColumnSpan(frame, right - left + 1);
+            BoardGrid.Add(frame);
+            innerSpace.Frame = frame;
+        }
     }
 
     private View CreateTile(int index)
@@ -1070,7 +1172,7 @@ public partial class MainPage : ContentPage
         AddLog(landingOutcome.Message);
         if (landingOutcome.MoneyChanges.Count > 0)
             ShowMoneyChanges(landingOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
-        PlayLandingSound(spaces[player.Position].Type, passedStart);
+        PlayLandingSound(player, spaces[player.Position], passedStart);
         var chanceStation = landingOutcome.StationToVisit;
         if (chanceStation != null)
         {
@@ -1091,8 +1193,7 @@ public partial class MainPage : ContentPage
                 ShowMoneyChanges(stationOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
             StatusLabel.Text = $"{chanceMessage}\n{stationOutcome.Message}";
             AddLog(stationOutcome.Message);
-            if (chancePassedStart)
-                GameAudio.Play(GameSound.Coin);
+            PlayLandingSound(player, spaces[player.Position], chancePassedStart);
         }
 
         ApplyEliminations();
@@ -1106,9 +1207,16 @@ public partial class MainPage : ContentPage
         ScheduleAutomation();
     }
 
-    private static void PlayLandingSound(SpaceType type, bool passedStart)
+    private void PlayLandingSound(Player player, BoardSpace space, bool passedStart)
     {
-        switch (type)
+        var rollerIndex = players.IndexOf(player);
+        var coinPlayed = false;
+        if (passedStart)
+        {
+            GameAudio.Play(GameSound.Coin);
+            coinPlayed = true;
+        }
+        switch (space.Type)
         {
             case SpaceType.Chance:
                 GameAudio.Play(GameSound.Chance);
@@ -1123,14 +1231,15 @@ public partial class MainPage : ContentPage
                 GameAudio.Play(GameSound.Rest);
                 break;
             case SpaceType.Spy:
-                GameAudio.Play(GameSound.Spy);
+                GameAudio.Play(player.IsSpy ? GameSound.SpyEnter : GameSound.SpyExit);
                 break;
             case SpaceType.Start:
-                GameAudio.Play(GameSound.Coin);
-                break;
-            default:
-                if (passedStart)
+                if (!coinPlayed)
                     GameAudio.Play(GameSound.Coin);
+                break;
+            case SpaceType.Property when space.Owner >= 0 && space.Owner != rollerIndex:
+                // 向他人支付租金，或间谍向业主收取租金
+                GameAudio.Play(GameSound.Rent);
                 break;
         }
     }
@@ -1170,7 +1279,10 @@ public partial class MainPage : ContentPage
             if (stepOutcome.PassedStart)
                 passedStart = true;
             if (stepOutcome.PassedSpy)
+            {
                 passedSpy = true;
+                GameAudio.Play(GameSound.SpyExit);
+            }
             foreach (var change in stepOutcome.MoneyChanges)
                 ShowMoneyChanges((change.Player, change.Amount));
             GameAudio.Play(GameSound.Step);
@@ -1188,7 +1300,10 @@ public partial class MainPage : ContentPage
 
     private void ApplyEliminations()
     {
-        foreach (var eliminatedPlayer in engine.ApplyEliminations())
+        var eliminatedPlayers = engine.ApplyEliminations();
+        if (eliminatedPlayers.Count > 0)
+            GameAudio.Play(GameSound.Bankrupt);
+        foreach (var eliminatedPlayer in eliminatedPlayers)
         {
             var eliminationMessage = $"{eliminatedPlayer.Name} 的金币不足，退出游戏。";
             StatusLabel.Text += $" {eliminationMessage}";
@@ -1201,12 +1316,12 @@ public partial class MainPage : ContentPage
             var winMessage = $"{players[currentPlayer].Name} 获胜！";
             StatusLabel.Text += $" {winMessage}";
             AddLog(winMessage);
-            RecordGameResult();
+            RecordGameResult(delayWinSound: eliminatedPlayers.Count > 0);
             DeleteSave();
         }
     }
 
-    private void RecordGameResult()
+    private void RecordGameResult(bool delayWinSound = false)
     {
         if (gameRecorded || !gameOver)
             return;
@@ -1217,7 +1332,8 @@ public partial class MainPage : ContentPage
             WinnerIndex = currentPlayer,
             PlayerCount = Math.Max(2, initialParticipantCount),
             Rounds = turnNumber,
-            DurationSeconds = Math.Max(1, (int)(DateTime.Now - gameStartedAt).TotalSeconds)
+            DurationSeconds = Math.Max(1, (int)(DateTime.Now - gameStartedAt).TotalSeconds),
+            FinalCash = players.Select(player => player.Control == PlayerControl.Inactive ? int.MinValue : player.Cash).ToArray()
         };
         gameRecords.Add(record);
         if (gameRecords.Count > 100)
@@ -1230,7 +1346,10 @@ public partial class MainPage : ContentPage
         {
             // 战绩写入失败不影响游戏
         }
-        GameAudio.Play(GameSound.Win);
+        if (delayWinSound)
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(650), () => GameAudio.Play(GameSound.Win));
+        else
+            GameAudio.Play(GameSound.Win);
     }
 
     private void OnBuyClicked(object? sender, EventArgs e)
@@ -1308,7 +1427,8 @@ public partial class MainPage : ContentPage
         player.IsSpy = !player.IsSpy;
         UseCard(player, CardType.Spy, player.IsSpy
             ? $"{player.Name} 使用间谍卡，立即成为间谍。"
-            : $"{player.Name} 使用间谍卡，立即结束间谍身份。");
+            : $"{player.Name} 使用间谍卡，立即结束间谍身份。",
+            player.IsSpy ? GameSound.SpyEnter : GameSound.SpyExit);
         return true;
     }
 
@@ -1333,7 +1453,7 @@ public partial class MainPage : ContentPage
         if (!player.HasCard(CardType.Build) || !GameEngine.ApplyBuildCard(space))
             return false;
         var result = space.HasHotel ? $"将 {space.Name} 升级为酒店。" : $"在 {space.Name} 建造了第 {space.HouseCount} 栋房屋。";
-        UseCard(player, CardType.Build, $"{player.Name} 使用建房卡，{result}");
+        UseCard(player, CardType.Build, $"{player.Name} 使用建房卡，{result}", GameSound.Build);
         return true;
     }
 
@@ -1367,13 +1487,13 @@ public partial class MainPage : ContentPage
         return true;
     }
 
-    private void UseCard(Player player, CardType cardType, string message)
+    private void UseCard(Player player, CardType cardType, string message, GameSound sound = GameSound.Card)
     {
         player.Cards[cardType]--;
         choosingCard = false;
         StatusLabel.Text = message.TrimEnd();
         AddLog(StatusLabel.Text);
-        GameAudio.Play(GameSound.Card);
+        GameAudio.Play(sound);
         RefreshGame();
         SetRemoteFocus(RollButton.IsVisible ? RollButton : (EndTurnButton.IsVisible ? EndTurnButton : null));
         SaveGame();
@@ -1625,9 +1745,8 @@ public partial class MainPage : ContentPage
             var space = spaces[index];
             if (space.Type != SpaceType.Property)
                 continue;
-            var owned = space.Owner >= 0;
-            spaceTiles[index].Stroke = owned ? pairStroke : Color.FromArgb("#BEE0D7");
-            spaceTiles[index].StrokeThickness = owned ? 2.5 : 1;
+            spaceTiles[index].Stroke = Color.FromArgb("#BEE0D7");
+            spaceTiles[index].StrokeThickness = 1;
         }
         var innerRowHeight = BoardGrid.HeightRequest / BoardRows;
         foreach (var innerSpace in innerSpaces)
@@ -1635,8 +1754,14 @@ public partial class MainPage : ContentPage
             var property = spaces.Single(space => space.Name.StartsWith(innerSpace.PropertyName, StringComparison.Ordinal));
             var owned = property.Owner >= 0;
             innerSpace.Tile!.BackgroundColor = owned ? Color.FromArgb(players[property.Owner].Color) : GetSpaceColor(SpaceType.Property);
-            innerSpace.Tile.Stroke = owned ? pairStroke : Color.FromArgb("#BEE0D7");
-            innerSpace.Tile.StrokeThickness = owned ? 2.5 : 1;
+            innerSpace.Tile.Stroke = Color.FromArgb("#BEE0D7");
+            innerSpace.Tile.StrokeThickness = 1;
+            if (innerSpace.Frame != null)
+            {
+                innerSpace.Frame.IsVisible = owned;
+                innerSpace.Frame.Stroke = pairStroke;
+                innerSpace.Frame.StrokeThickness = owned ? 2.5 : 0;
+            }
             innerSpace.Label!.Text = property.HasHotel ? "🏨" : property.HouseCount > 0 ? string.Concat(Enumerable.Repeat("🏠", property.HouseCount)) : innerSpace.PropertyName;
             innerSpace.Label.FontSize = property.HasHotel ? Math.Clamp(innerRowHeight * 0.55, 12, 36) : Math.Clamp(innerRowHeight * 0.25, 8, 16);
         }
@@ -1702,7 +1827,7 @@ public partial class MainPage : ContentPage
     private void RefreshLogText()
     {
         var builder = new StringBuilder();
-        builder.AppendLine("【累计战绩】");
+        builder.AppendLine("【累计战绩】（仅统计完整结束的对局）");
         if (gameRecords.Count == 0)
         {
             builder.AppendLine("暂无历史战绩。");
@@ -1711,8 +1836,10 @@ public partial class MainPage : ContentPage
         {
             for (var index = 0; index < players.Count; index++)
             {
-                var wins = gameRecords.Count(record => record.WinnerIndex == index);
-                builder.AppendLine($"{players[index].Icon} 玩家{index + 1}：{wins} 胜");
+                var seatRecords = gameRecords.Where(record => Participated(record, index)).ToList();
+                var wins = seatRecords.Count(record => record.WinnerIndex == index);
+                var rate = seatRecords.Count > 0 ? $"（胜率 {wins * 100.0 / seatRecords.Count:0}%）" : string.Empty;
+                builder.AppendLine($"{players[index].Icon} 玩家{index + 1}：{wins} 胜 / {seatRecords.Count} 局{rate}");
             }
         }
         builder.AppendLine();
@@ -1729,6 +1856,19 @@ public partial class MainPage : ContentPage
                     ? players[record.WinnerIndex].Icon
                     : "?";
                 builder.AppendLine($"{record.EndedAt:MM-dd HH:mm} · {winnerIcon} 玩家{record.WinnerIndex + 1} 获胜 · {record.PlayerCount} 人 · {record.Rounds} 回合 · {FormatDuration(record.DurationSeconds)}");
+                if (record.FinalCash != null)
+                {
+                    var standings = new List<string>();
+                    for (var index = 0; index < record.FinalCash.Length && index < players.Count; index++)
+                    {
+                        var cash = record.FinalCash[index];
+                        if (cash == int.MinValue)
+                            continue;
+                        standings.Add($"{players[index].Icon} {cash} 金币{(cash < 0 ? "（出局）" : string.Empty)}");
+                    }
+                    if (standings.Count > 0)
+                        builder.AppendLine($"    终局金币：{string.Join("，", standings)}");
+                }
             }
         }
         builder.AppendLine();
@@ -1739,6 +1879,13 @@ public partial class MainPage : ContentPage
             foreach (var entry in gameLog.AsEnumerable().Reverse().Take(150))
                 builder.AppendLine(entry);
         LogLabel.Text = builder.ToString();
+    }
+
+    private static bool Participated(GameRecord record, int seatIndex)
+    {
+        if (record.FinalCash != null && seatIndex < record.FinalCash.Length)
+            return record.FinalCash[seatIndex] != int.MinValue;
+        return seatIndex < record.PlayerCount;
     }
 
     private static string FormatDuration(int seconds)
@@ -1893,5 +2040,5 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private sealed class InnerSpace(string propertyName, int row, int column) { public string PropertyName { get; } = propertyName; public int Row { get; } = row; public int Column { get; } = column; public Border? Tile { get; set; } public Label? Label { get; set; } }
+    private sealed class InnerSpace(string propertyName, int row, int column) { public string PropertyName { get; } = propertyName; public int Row { get; } = row; public int Column { get; } = column; public Border? Tile { get; set; } public Label? Label { get; set; } public Border? Frame { get; set; } }
 }

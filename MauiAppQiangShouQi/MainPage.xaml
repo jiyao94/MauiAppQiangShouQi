@@ -38,20 +38,41 @@
                         </VerticalStackLayout>
                         <BoxView HeightRequest="1" Color="#DCE8E3" />
                         <Label Text="游戏节奏（经过起点获得的奖励）" FontSize="12" TextColor="#32635A" />
-                        <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
-                            <Slider x:Name="SpeedSlider" Grid.Row="0" Minimum="0" Maximum="3" Value="2" ValueChanged="OnSpeedSliderChanged" MinimumTrackColor="#207C5E" MaximumTrackColor="#C9DCD6" ThumbColor="#207C5E" />
-                            <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" Margin="18,0,18,0" InputTransparent="True">
-                                <BoxView Grid.Column="0" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
-                                <BoxView Grid.Column="1" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
-                                <BoxView Grid.Column="2" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
-                                <BoxView Grid.Column="3" WidthRequest="3" HeightRequest="7" CornerRadius="2" Color="#7FA89D" HorizontalOptions="Center" />
+                        <Grid x:Name="SpeedSelector" HeightRequest="48" RowDefinitions="26,Auto" RowSpacing="2" SizeChanged="OnSpeedSelectorSizeChanged">
+                            <BoxView x:Name="SpeedTrackLine" Grid.Row="0" HeightRequest="4" CornerRadius="2" Color="#C9DCD6" VerticalOptions="Start" InputTransparent="True" />
+                            <Grid Grid.Row="0" Grid.RowSpan="2" ColumnDefinitions="*,*,*,*" VerticalOptions="Fill">
+                                <Grid x:Name="SpeedCell0" Grid.Column="0" RowDefinitions="26,Auto" BackgroundColor="Transparent">
+                                    <Ellipse x:Name="SpeedDot0" WidthRequest="8" HeightRequest="8" Fill="#7FA89D" HorizontalOptions="Center" VerticalOptions="Center" InputTransparent="True" />
+                                    <Label x:Name="SpeedLabel0" Grid.Row="1" Text="超快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                    <Grid.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSpeedOptionTapped" />
+                                    </Grid.GestureRecognizers>
+                                </Grid>
+                                <Grid x:Name="SpeedCell1" Grid.Column="1" RowDefinitions="26,Auto" BackgroundColor="Transparent">
+                                    <Ellipse x:Name="SpeedDot1" WidthRequest="8" HeightRequest="8" Fill="#7FA89D" HorizontalOptions="Center" VerticalOptions="Center" InputTransparent="True" />
+                                    <Label x:Name="SpeedLabel1" Grid.Row="1" Text="快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                    <Grid.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSpeedOptionTapped" />
+                                    </Grid.GestureRecognizers>
+                                </Grid>
+                                <Grid x:Name="SpeedCell2" Grid.Column="2" RowDefinitions="26,Auto" BackgroundColor="Transparent">
+                                    <Ellipse x:Name="SpeedDot2" WidthRequest="8" HeightRequest="8" Fill="#7FA89D" HorizontalOptions="Center" VerticalOptions="Center" InputTransparent="True" />
+                                    <Label x:Name="SpeedLabel2" Grid.Row="1" Text="平衡" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                    <Grid.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSpeedOptionTapped" />
+                                    </Grid.GestureRecognizers>
+                                </Grid>
+                                <Grid x:Name="SpeedCell3" Grid.Column="3" RowDefinitions="26,Auto" BackgroundColor="Transparent">
+                                    <Ellipse x:Name="SpeedDot3" WidthRequest="8" HeightRequest="8" Fill="#7FA89D" HorizontalOptions="Center" VerticalOptions="Center" InputTransparent="True" />
+                                    <Label x:Name="SpeedLabel3" Grid.Row="1" Text="慢" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
+                                    <Grid.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSpeedOptionTapped" />
+                                    </Grid.GestureRecognizers>
+                                </Grid>
                             </Grid>
-                            <Grid Grid.Row="2" ColumnDefinitions="*,*,*,*">
-                                <Label x:Name="SpeedLabel0" Grid.Column="0" Text="超快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
-                                <Label x:Name="SpeedLabel1" Grid.Column="1" Text="快" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
-                                <Label x:Name="SpeedLabel2" Grid.Column="2" Text="平衡" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
-                                <Label x:Name="SpeedLabel3" Grid.Column="3" Text="慢" FontSize="11" TextColor="#7A9A93" HorizontalTextAlignment="Center" />
-                            </Grid>
+                            <Grid.GestureRecognizers>
+                                <PanGestureRecognizer PanUpdated="OnSpeedPanUpdated" />
+                            </Grid.GestureRecognizers>
                         </Grid>
                         <Label x:Name="SpeedHintLabel" FontSize="12" TextColor="#32635A" LineBreakMode="WordWrap" />
                         <BoxView HeightRequest="1" Color="#DCE8E3" />

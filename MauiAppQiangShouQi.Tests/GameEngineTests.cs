@@ -678,7 +678,8 @@ public class GameEngineTests
                 WinnerIndex = 3,
                 PlayerCount = 4,
                 Rounds = 20,
-                DurationSeconds = 200
+                DurationSeconds = 200,
+                FinalCash = new[] { 1200, -300, 4500, int.MinValue }
             }, maxRecords: 1);
 
             var records = GameRecordStore.Load(path);
@@ -688,6 +689,7 @@ public class GameEngineTests
             Assert.Equal(4, record.PlayerCount);
             Assert.Equal(20, record.Rounds);
             Assert.Equal(200, record.DurationSeconds);
+            Assert.Equal(new[] { 1200, -300, 4500, int.MinValue }, record.FinalCash);
         }
         finally
         {

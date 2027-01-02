@@ -10,6 +10,8 @@ public sealed class GameRecord
     public int PlayerCount { get; set; }
     public int Rounds { get; set; }
     public int DurationSeconds { get; set; }
+    /// <summary>各座位终局金币；不参与的座位记为 int.MinValue。旧版记录没有此项，为 null。</summary>
+    public int[]? FinalCash { get; set; }
 }
 
 public static class GameRecordStore
@@ -42,7 +44,8 @@ public static class GameRecordStore
                     WinnerIndex = winner,
                     PlayerCount = playerCount,
                     Rounds = rounds,
-                    DurationSeconds = duration
+                    DurationSeconds = duration,
+                    FinalCash = TryParseFinalCash(parts.Length >= 6 ? parts[5] : null)
                 });
             }
         }
@@ -63,16 +66,40 @@ public static class GameRecordStore
         if (records.Count > maxRecords)
             records = records.Skip(records.Count - maxRecords).ToList();
 
-        var lines = records.Select(item => string.Join('|',
-            item.EndedAt.ToString(TimeFormat, CultureInfo.InvariantCulture),
-            item.WinnerIndex.ToString(CultureInfo.InvariantCulture),
-            item.PlayerCount.ToString(CultureInfo.InvariantCulture),
-            item.Rounds.ToString(CultureInfo.InvariantCulture),
-            item.DurationSeconds.ToString(CultureInfo.InvariantCulture)));
+        var lines = records.Select(item =>
+        {
+            var fields = new List<string>
+            {
+                item.EndedAt.ToString(TimeFormat, CultureInfo.InvariantCulture),
+                item.WinnerIndex.ToString(CultureInfo.InvariantCulture),
+                item.PlayerCount.ToString(CultureInfo.InvariantCulture),
+                item.Rounds.ToString(CultureInfo.InvariantCulture),
+                item.DurationSeconds.ToString(CultureInfo.InvariantCulture)
+            };
+            if (item.FinalCash is { Length: > 0 })
+                fields.Add(string.Join(",", item.FinalCash.Select(cash => cash.ToString(CultureInfo.InvariantCulture))));
+            return string.Join('|', fields);
+        });
 
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
         File.WriteAllLines(path, lines, Encoding.UTF8);
+    }
+
+    private static int[]? TryParseFinalCash(string? field)
+    {
+        if (string.IsNullOrWhiteSpace(field))
+            return null;
+        var parts = field.Split(',');
+        if (parts.Length != 4)
+            return null;
+        var result = new int[parts.Length];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            if (!int.TryParse(parts[index], NumberStyles.Integer, CultureInfo.InvariantCulture, out result[index]))
+                return null;
+        }
+        return result;
     }
 }

@@ -7,7 +7,7 @@ using Android.OS;
 
 namespace MauiAppQiangShouQi.Services;
 
-public enum GameSound { Step, Buy, Build, Card, Chance, Tax, Jail, Rest, Spy, Coin, Win }
+public enum GameSound { Step, Buy, Build, Card, Chance, Tax, Jail, Rest, SpyEnter, SpyExit, Bankrupt, Rent, Coin, Win }
 
 /// <summary>
 /// 背景音乐、音效与点击震动的统一入口。Android 上使用 MediaPlayer / SoundPool / Vibrator，
@@ -31,7 +31,10 @@ public static class GameAudio
         [GameSound.Tax] = "sfx_tax.ogg",
         [GameSound.Jail] = "sfx_jail.ogg",
         [GameSound.Rest] = "sfx_rest.ogg",
-        [GameSound.Spy] = "sfx_spy.ogg",
+        [GameSound.SpyEnter] = "sfx_spy_enter.ogg",
+        [GameSound.SpyExit] = "sfx_spy_exit.ogg",
+        [GameSound.Bankrupt] = "sfx_bankrupt.ogg",
+        [GameSound.Rent] = "sfx_rent.ogg",
         [GameSound.Coin] = "sfx_coin.ogg",
         [GameSound.Win] = "sfx_win.ogg"
     };
