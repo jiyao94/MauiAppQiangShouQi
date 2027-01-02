@@ -181,19 +181,20 @@ public partial class MainPage : ContentPage
 
             声音与震动（可在“游戏设置”分别开关）
             • 点击任意按钮会有轻微震动。
+            • 经过起点/间谍的判定在棋子走过该格的那一刻立即生效并播放音效，不等最终落点结算。
             • 以下行为会播放音效：
               1. 每移动一格：脚步声
-              2. 经过或停在起点；机会前往车站途中经过起点：金币声
-              3. 停在机会格：机会音效
+              2. 经过起点（含机会前往车站途中）的瞬间立即播放金币声；停在起点也播放金币声
+              3. 停在机会格按实际结果播放：获得金币→金币声；花费金币→收租音效；获得卡片→卡片音效；前往车站→车站音效
               4. 停在城市税：扣税音效
               5. 停在坐牢：坐牢音效
               6. 停在公园：休息音效
-              7. 停在他人地产结算租金（付租或间谍收租）：租金音效
+              7. 停在他人地产：正常付租→租金音效；间谍反向收租→金币音效
               8. 买下地产：购地音效
               9. 建房或升级酒店（含建房卡）：建房音效
               10. 使用其他卡片（购地卡、拆房卡、抢钱卡）：卡片音效
               11. 成为间谍（停在间谍格或使用间谍卡）：紧张感间谍音效
-              12. 解除间谍身份（停在/经过间谍格，或用间谍卡解除）：解除间谍音效
+              12. 解除间谍身份（经过或停在间谍格，或用间谍卡解除）：解除间谍音效
               13. 有人破产出局：破产音效
               14. 决出胜者：胜利音效（若由破产触发，会在破产音效之后播放）
             """;
@@ -1172,7 +1173,7 @@ public partial class MainPage : ContentPage
         AddLog(landingOutcome.Message);
         if (landingOutcome.MoneyChanges.Count > 0)
             ShowMoneyChanges(landingOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
-        PlayLandingSound(player, spaces[player.Position], passedStart);
+        PlayLandingSound(player, spaces[player.Position], landingOutcome);
         var chanceStation = landingOutcome.StationToVisit;
         if (chanceStation != null)
         {
@@ -1193,7 +1194,7 @@ public partial class MainPage : ContentPage
                 ShowMoneyChanges(stationOutcome.MoneyChanges.Select(change => (change.Player, change.Amount)).ToArray());
             StatusLabel.Text = $"{chanceMessage}\n{stationOutcome.Message}";
             AddLog(stationOutcome.Message);
-            PlayLandingSound(player, spaces[player.Position], chancePassedStart);
+            PlayLandingSound(player, spaces[player.Position], stationOutcome);
         }
 
         ApplyEliminations();
@@ -1207,19 +1208,19 @@ public partial class MainPage : ContentPage
         ScheduleAutomation();
     }
 
-    private void PlayLandingSound(Player player, BoardSpace space, bool passedStart)
+    private void PlayLandingSound(Player player, BoardSpace space, LandingOutcome outcome)
     {
         var rollerIndex = players.IndexOf(player);
-        var coinPlayed = false;
-        if (passedStart)
-        {
-            GameAudio.Play(GameSound.Coin);
-            coinPlayed = true;
-        }
         switch (space.Type)
         {
             case SpaceType.Chance:
-                GameAudio.Play(GameSound.Chance);
+                // 机会格按实际结果播放对应音效：得钱/得卡/前进车站/付钱
+                if (outcome.StationToVisit != null)
+                    GameAudio.Play(GameSound.Station);
+                else if (outcome.MoneyChanges.Count > 0)
+                    GameAudio.Play(outcome.MoneyChanges[0].Amount > 0 ? GameSound.Coin : GameSound.Rent);
+                else
+                    GameAudio.Play(GameSound.Card);
                 break;
             case SpaceType.Tax:
                 GameAudio.Play(GameSound.Tax);
@@ -1234,12 +1235,11 @@ public partial class MainPage : ContentPage
                 GameAudio.Play(player.IsSpy ? GameSound.SpyEnter : GameSound.SpyExit);
                 break;
             case SpaceType.Start:
-                if (!coinPlayed)
-                    GameAudio.Play(GameSound.Coin);
+                GameAudio.Play(GameSound.Coin);
                 break;
             case SpaceType.Property when space.Owner >= 0 && space.Owner != rollerIndex:
-                // 向他人支付租金，或间谍向业主收取租金
-                GameAudio.Play(GameSound.Rent);
+                // 向他人支付租金用租金音效；间谍反向向业主收租用金币音效
+                GameAudio.Play(player.IsSpy ? GameSound.Coin : GameSound.Rent);
                 break;
         }
     }
@@ -1277,7 +1277,11 @@ public partial class MainPage : ContentPage
                 return (false, false);
             var stepOutcome = engine.StepPlayerOnce(player, step == steps);
             if (stepOutcome.PassedStart)
+            {
                 passedStart = true;
+                // 经过起点当场播放金币音效，而不是等最终落点结算时再补
+                GameAudio.Play(GameSound.Coin);
+            }
             if (stepOutcome.PassedSpy)
             {
                 passedSpy = true;

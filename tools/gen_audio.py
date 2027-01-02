@@ -201,20 +201,40 @@ def make_sfx():
     y = mix * env * 0.55 + sweep * env * 0.22
     write_wav("sfx_card", y)
 
-    # chance: shimmering bell arpeggio
-    dur = 0.85
-    y = np.zeros(int(dur * SR))
-    for idx, note in enumerate([84, 88, 91, 95, 91, 95]):
+    # station: departure chime — airy whoosh + two-tone railway bell + soft horn
+    dur = 0.95
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    y = np.zeros(n)
+
+    # airy whoosh swell (train doors / platform breeze)
+    whoosh = low_pass(make_noise(dur, 37), 14)
+    y += whoosh * np.sin(np.pi * t / dur) ** 1.4 * 0.30
+
+    # two-tone station bell (D5 -> A4), bright with metallic overtone
+    for idx, note in enumerate([74, 69]):
         f = midi(note)
-        t0 = 0.055 * idx
-        t = np.arange(int(0.5 * SR)) / SR
-        bell = np.sin(2 * np.pi * f * t) + 0.28 * np.sin(2 * np.pi * f * 2.005 * t)
-        env = exp_env(t, 0.13, attack=0.002)
-        start = int(t0 * SR)
-        e = min(len(y), start + len(t))
-        y[start:e] += (bell * env * (0.65 - 0.04 * idx))[: e - start]
-    y += make_noise(dur, 13) * np.exp(-np.arange(len(y)) / SR / 0.25) * 0.05
-    write_wav("sfx_chance", y)
+        tl = np.arange(int(0.55 * SR)) / SR
+        bell = (
+            np.sin(2 * np.pi * f * tl)
+            + 0.45 * np.sin(2 * np.pi * f * 2.0 * tl)
+            + 0.22 * np.sin(2 * np.pi * f * 3.01 * tl)
+        ) * exp_env(tl, 0.18, attack=0.004)
+        start = int((0.05 + 0.22 * idx) * SR)
+        e = min(n, start + len(bell))
+        y[start:e] += (bell * (0.55 - 0.06 * idx))[: e - start]
+
+    # distant soft horn chord to signal departure
+    horn_env = np.clip((t - 0.30) / 0.10, 0, 1) * np.clip((dur - t) / 0.22, 0, 1)
+    horn = (
+        np.sin(2 * np.pi * midi(57) * t)
+        + 0.6 * np.sin(2 * np.pi * midi(64) * t)
+        + 0.25 * np.sin(2 * np.pi * midi(69) * t)
+    ) * horn_env * 0.16
+    y += low_pass(horn, 10)
+
+    y *= adsr(n, 0.004, 0.05, 0.9, 0.2)
+    write_wav("sfx_station", y)
 
     # tax: descending tones + coin clink
     dur = 0.62
