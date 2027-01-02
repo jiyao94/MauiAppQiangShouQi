@@ -184,7 +184,7 @@ public partial class MainPage : ContentPage
             • 经过起点/间谍的判定在棋子走过该格的那一刻立即生效并播放音效，不等最终落点结算。
             • 以下行为会播放音效：
               1. 每移动一格：脚步声
-              2. 经过起点（含机会前往车站途中）的瞬间立即播放金币声；停在起点也播放金币声
+              2. 经过或停在起点（含机会前往车站途中）在走过起点那一步立即播放金币声，每次只播一次
               3. 停在机会格按实际结果播放：获得金币→金币声；花费金币→收租音效；获得卡片→卡片音效；前往车站→车站音效
               4. 停在城市税：扣税音效
               5. 停在坐牢：坐牢音效
@@ -1234,9 +1234,7 @@ public partial class MainPage : ContentPage
             case SpaceType.Spy:
                 GameAudio.Play(player.IsSpy ? GameSound.SpyEnter : GameSound.SpyExit);
                 break;
-            case SpaceType.Start:
-                GameAudio.Play(GameSound.Coin);
-                break;
+            // 停在起点时已经在走过起点那一步播放过金币声，这里不再重复播放
             case SpaceType.Property when space.Owner >= 0 && space.Owner != rollerIndex:
                 // 向他人支付租金用租金音效；间谍反向向业主收租用金币音效
                 GameAudio.Play(player.IsSpy ? GameSound.Coin : GameSound.Rent);
